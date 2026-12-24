@@ -41,6 +41,11 @@ public final class HeadunitPrefs {
     public static final String KEY_FULL_CCNC_HUD = "ccnc_full_ccnc_hud";
     public static final String KEY_DEST_RECEIVER_ENABLED = "ccnc_dest_receiver_enabled";
     public static final String KEY_DEST_AUTO_START = "ccnc_dest_auto_start";
+    public static final String KEY_AUTO_UPDATE_CHECK = "ccnc_auto_update_check";
+    public static final String KEY_AUTO_UPDATE_INSTALL = "ccnc_auto_update_install";
+    public static final String KEY_UPDATE_LAST_CHECK_MS = "ccnc_update_last_check_ms";
+    public static final String KEY_UPDATE_SKIP_TAG = "ccnc_update_skip_tag";
+    public static final String KEY_UPDATE_REPO = "ccnc_update_repo";
     public static final String KEY_TOUCH_BEEP = "ccnc_touch_beep";
     public static final String KEY_TOUCH_BEEP_VOL = "ccnc_touch_beep_vol";
     public static final String KEY_EXTERNAL_DOCK = "ccnc_external_dock";
@@ -214,6 +219,44 @@ public final class HeadunitPrefs {
 
     public static void setDestAutoStartEnabled(Context ctx, boolean enabled) {
         prefs(ctx).edit().putBoolean(KEY_DEST_AUTO_START, enabled).apply();
+    }
+
+    public static boolean isAutoUpdateCheckEnabled(Context ctx) {
+        return prefs(ctx).getBoolean(KEY_AUTO_UPDATE_CHECK, true);
+    }
+
+    public static void setAutoUpdateCheckEnabled(Context ctx, boolean enabled) {
+        prefs(ctx).edit().putBoolean(KEY_AUTO_UPDATE_CHECK, enabled).apply();
+    }
+
+    public static boolean isAutoUpdateInstallEnabled(Context ctx) {
+        return prefs(ctx).getBoolean(KEY_AUTO_UPDATE_INSTALL, false);
+    }
+
+    public static void setAutoUpdateInstallEnabled(Context ctx, boolean enabled) {
+        prefs(ctx).edit().putBoolean(KEY_AUTO_UPDATE_INSTALL, enabled).apply();
+    }
+
+    public static long getUpdateLastCheckMs(Context ctx) {
+        return prefs(ctx).getLong(KEY_UPDATE_LAST_CHECK_MS, 0L);
+    }
+
+    public static void setUpdateLastCheckMs(Context ctx, long ms) {
+        prefs(ctx).edit().putLong(KEY_UPDATE_LAST_CHECK_MS, ms).apply();
+    }
+
+    public static String getUpdateSkipTag(Context ctx) {
+        String s = prefs(ctx).getString(KEY_UPDATE_SKIP_TAG, "");
+        return s != null ? s : "";
+    }
+
+    public static void setUpdateSkipTag(Context ctx, String tag) {
+        prefs(ctx).edit().putString(KEY_UPDATE_SKIP_TAG, tag != null ? tag : "").apply();
+    }
+
+    public static String getUpdateRepo(Context ctx) {
+        String s = prefs(ctx).getString(KEY_UPDATE_REPO, AppUpdater.DEFAULT_REPO);
+        return (s != null && !s.trim().isEmpty()) ? s.trim() : AppUpdater.DEFAULT_REPO;
     }
 
     public static boolean isTouchBeepEnabled(Context ctx) {

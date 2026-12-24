@@ -277,6 +277,12 @@ public class MainActivity extends Activity implements MediaBridge.Listener, Call
     private Button mKeepScreenBtn;
     private static boolean sReopenMapTab = false;
     private TextView mDiagText;
+    private TextView mUpdateStatusView;
+    private Button mUpdateCheckBtn;
+    private Button mUpdateInstallBtn;
+    private Button mUpdateAutoCheckBtn;
+    private Button mUpdateAutoInstallBtn;
+    private boolean mUpdateDialogShowing = false;
     private ImageView mSetMiniArt;
     private TextView mSetMiniTitle;
     private ImageButton mSetMiniPlayBtn;
@@ -342,6 +348,11 @@ public class MainActivity extends Activity implements MediaBridge.Listener, Call
         AutoConnectService.ensureStarted(this);
         OverlayDockService.ensureRunning(this);
         loadInstalledAppsAsync();
+        mMain.postDelayed(() -> {
+            if (!isFinishing() && !isDestroyed() && AppUpdater.shouldAutoCheckNow(this)) {
+                triggerUpdateCheck(false);
+            }
+        }, 4000L);
         if (sReopenMapTab) {
             sReopenMapTab = false;
             showScreen(SCR_SETTINGS);
@@ -1738,7 +1749,7 @@ public class MainActivity extends Activity implements MediaBridge.Listener, Call
         // Left Sidebar matching ref image 3
         LinearLayout sidebar = new LinearLayout(this);
         sidebar.setOrientation(LinearLayout.VERTICAL);
-        String[] navLabels = {"기기 연결", "오디오 코덱", "자동 연결", "화면 · 지도", "진단 정보"};
+        String[] navLabels = {"기기 연결", "오디오 코덱", "자동 연결", "화면 · 지도", "진단 · 업데이트"};
         for (int i = 0; i < navLabels.length; i++) {
             final int idx = i;
             LinearLayout row = new LinearLayout(this);
@@ -2591,6 +2602,83 @@ public class MainActivity extends Activity implements MediaBridge.Listener, Call
         card.setBackgroundResource(R.drawable.bg_ccnc_card);
         card.setPadding(dp(18), dp(14), dp(18), dp(14));
 
+        // GitHub Auto-Update section
+        LinearLayout updBox = new LinearLayout(this);
+        updBox.setOrientation(LinearLayout.VERTICAL);
+        updBox.setBackground(roundRect(0x162A3644, dp(10), getColor(R.color.stroke_subtle), 1));
+        updBox.setPadding(dp(14), dp(10), dp(14), dp(10));
+
+        LinearLayout updHdr = new LinearLayout(this);
+        updHdr.setOrientation(LinearLayout.HORIZONTAL);
+        updHdr.setGravity(Gravity.CENTER_VERTICAL);
+        TextView updTitle = new TextView(this);
+        updTitle.setText("앱 업데이트 (GitHub)");
+        updTitle.setTextColor(getColor(R.color.text_primary));
+        updTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+        updTitle.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        updHdr.addView(updTitle, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView updRepo = new TextView(this);
+        updRepo.setText(HeadunitPrefs.getUpdateRepo(this));
+        updRepo.setTextColor(getColor(R.color.text_muted));
+        updRepo.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
+        updHdr.addView(updRepo, wrap());
+        updBox.addView(updHdr, matchWrap());
+
+        mUpdateStatusView = new TextView(this);
+        mUpdateStatusView.setTextColor(getColor(R.color.text_secondary));
+        mUpdateStatusView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        LinearLayout.LayoutParams usLp = matchWrap();
+        usLp.topMargin = dp(4);
+        updBox.addView(mUpdateStatusView, usLp);
+
+        LinearLayout updBtnRow = new LinearLayout(this);
+        updBtnRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams ubLp = matchWrap();
+        ubLp.topMargin = dp(8);
+
+        mUpdateCheckBtn = makeFlatBtn("업데이트 확인", getColor(R.color.bg_button), getColor(R.color.text_primary), 12f);
+        mUpdateCheckBtn.setOnClickListener(v -> triggerUpdateCheck(true));
+        updBtnRow.addView(mUpdateCheckBtn, new LinearLayout.LayoutParams(0, dp(34), 1f));
+
+        mUpdateInstallBtn = makeFlatBtn("지금 업데이트", getColor(R.color.accent_soft), getColor(R.color.accent), 12f);
+        mUpdateInstallBtn.setOnClickListener(v -> {
+            AppUpdater.ReleaseInfo rel = AppUpdater.getCachedLatest();
+            if (rel != null && rel.isNewer) {
+                startAppUpdateInstall(rel);
+            } else {
+                triggerUpdateCheck(true);
+            }
+        });
+        LinearLayout.LayoutParams uiLp = new LinearLayout.LayoutParams(0, dp(34), 1f);
+        uiLp.leftMargin = dp(8);
+        updBtnRow.addView(mUpdateInstallBtn, uiLp);
+
+        mUpdateAutoCheckBtn = makeFlatBtn("자동 확인 ON", getColor(R.color.accent_soft), getColor(R.color.accent), 12f);
+        mUpdateAutoCheckBtn.setOnClickListener(v -> {
+            boolean next = !HeadunitPrefs.isAutoUpdateCheckEnabled(this);
+            HeadunitPrefs.setAutoUpdateCheckEnabled(this, next);
+            refreshUpdateUi();
+        });
+        LinearLayout.LayoutParams acLp = new LinearLayout.LayoutParams(0, dp(34), 1f);
+        acLp.leftMargin = dp(8);
+        updBtnRow.addView(mUpdateAutoCheckBtn, acLp);
+
+        mUpdateAutoInstallBtn = makeFlatBtn("자동 설치 OFF", getColor(R.color.bg_button), getColor(R.color.text_secondary), 12f);
+        mUpdateAutoInstallBtn.setOnClickListener(v -> {
+            boolean next = !HeadunitPrefs.isAutoUpdateInstallEnabled(this);
+            HeadunitPrefs.setAutoUpdateInstallEnabled(this, next);
+            refreshUpdateUi();
+        });
+        LinearLayout.LayoutParams aiLp = new LinearLayout.LayoutParams(0, dp(34), 1f);
+        aiLp.leftMargin = dp(8);
+        updBtnRow.addView(mUpdateAutoInstallBtn, aiLp);
+
+        updBox.addView(updBtnRow, ubLp);
+        LinearLayout.LayoutParams boxLp = matchWrap();
+        boxLp.bottomMargin = dp(12);
+        card.addView(updBox, boxLp);
+
         LinearLayout hdr = new LinearLayout(this);
         hdr.setOrientation(LinearLayout.HORIZONTAL);
         hdr.setGravity(Gravity.CENTER_VERTICAL);
@@ -2618,7 +2706,7 @@ public class MainActivity extends Activity implements MediaBridge.Listener, Call
 
     private void selectSettingsTab(int idx) {
         mSetTab = idx;
-        String[] titles = {"기기 연결", "오디오 코덱", "자동 연결", "화면 · 지도", "진단 정보"};
+        String[] titles = {"기기 연결", "오디오 코덱", "자동 연결", "화면 · 지도", "진단 · 업데이트"};
         if (mSetHeaderTitle != null) mSetHeaderTitle.setText(titles[idx]);
         for (int i = 0; i < mSetPanes.length; i++) {
             boolean on = (i == idx);
@@ -3033,6 +3121,7 @@ public class MainActivity extends Activity implements MediaBridge.Listener, Call
         refreshBondedDevices();
         refreshMapSettingsLabels();
         updateAutoConnUi();
+        refreshUpdateUi();
         if (mSetTab == SET_TAB_CODEC || mSetTab == SET_TAB_DIAG) {
             mBg.execute(() -> {
                 DeviceStatusProbe.LiveBtInfo info = DeviceStatusProbe.queryLiveBtInfo();
@@ -3047,6 +3136,138 @@ public class MainActivity extends Activity implements MediaBridge.Listener, Call
                 });
             });
         }
+    }
+
+    private void refreshUpdateUi() {
+        if (mUpdateStatusView == null) return;
+        String curVer = AppUpdater.getCurrentVersionName(this);
+        long curCode = AppUpdater.getCurrentVersionCode(this);
+        long lastMs = HeadunitPrefs.getUpdateLastCheckMs(this);
+        String lastStr = lastMs > 0L
+                ? android.text.format.DateFormat.format("MM-dd HH:mm", lastMs).toString()
+                : "확인 기록 없음";
+        String status = AppUpdater.getLastStatus();
+        String base = "현재 버전: v" + curVer + " (" + curCode + ")  ·  마지막 확인: " + lastStr;
+        if (status != null && !status.isEmpty()) {
+            mUpdateStatusView.setText(base + "\n" + status);
+        } else {
+            mUpdateStatusView.setText(base);
+        }
+
+        AppUpdater.ReleaseInfo latest = AppUpdater.getCachedLatest();
+        boolean hasNew = latest != null && latest.isNewer;
+        boolean busy = AppUpdater.isBusy();
+
+        if (mUpdateCheckBtn != null) {
+            mUpdateCheckBtn.setEnabled(!busy);
+            mUpdateCheckBtn.setAlpha(busy ? 0.55f : 1f);
+        }
+        if (mUpdateInstallBtn != null) {
+            mUpdateInstallBtn.setText(hasNew ? ("업데이트 " + latest.tagName) : "최신 상태");
+            mUpdateInstallBtn.setEnabled(hasNew && !busy);
+            mUpdateInstallBtn.setAlpha(hasNew && !busy ? 1f : 0.45f);
+            mUpdateInstallBtn.setBackground(roundRect(
+                    hasNew ? getColor(R.color.accent_soft) : getColor(R.color.bg_button),
+                    dp(8), hasNew ? getColor(R.color.accent) : getColor(R.color.stroke_subtle), 1));
+            mUpdateInstallBtn.setTextColor(hasNew ? getColor(R.color.accent) : getColor(R.color.text_secondary));
+        }
+        if (mUpdateAutoCheckBtn != null) {
+            boolean on = HeadunitPrefs.isAutoUpdateCheckEnabled(this);
+            mUpdateAutoCheckBtn.setText(on ? "자동 확인 ON" : "자동 확인 OFF");
+            mUpdateAutoCheckBtn.setBackground(roundRect(
+                    on ? getColor(R.color.accent_soft) : getColor(R.color.bg_button),
+                    dp(8), on ? getColor(R.color.accent) : getColor(R.color.stroke_subtle), 1));
+            mUpdateAutoCheckBtn.setTextColor(on ? getColor(R.color.accent) : getColor(R.color.text_secondary));
+        }
+        if (mUpdateAutoInstallBtn != null) {
+            boolean on = HeadunitPrefs.isAutoUpdateInstallEnabled(this);
+            mUpdateAutoInstallBtn.setText(on ? "자동 설치 ON" : "자동 설치 OFF");
+            mUpdateAutoInstallBtn.setBackground(roundRect(
+                    on ? getColor(R.color.accent_soft) : getColor(R.color.bg_button),
+                    dp(8), on ? getColor(R.color.accent) : getColor(R.color.stroke_subtle), 1));
+            mUpdateAutoInstallBtn.setTextColor(on ? getColor(R.color.accent) : getColor(R.color.text_secondary));
+        }
+    }
+
+    private void triggerUpdateCheck(boolean userInitiated) {
+        if (userInitiated) {
+            Toast.makeText(this, "GitHub에서 업데이트 확인 중...", Toast.LENGTH_SHORT).show();
+        }
+        if (mUpdateStatusView != null) {
+            mUpdateStatusView.setText("현재 버전: v" + AppUpdater.getCurrentVersionName(this)
+                    + " (" + AppUpdater.getCurrentVersionCode(this) + ")\nGitHub 릴리스 확인 중...");
+        }
+        if (mUpdateCheckBtn != null) {
+            mUpdateCheckBtn.setEnabled(false);
+            mUpdateCheckBtn.setAlpha(0.55f);
+        }
+        AppUpdater.checkAsync(this, userInitiated, (info, msg, ok) -> {
+            if (isFinishing() || isDestroyed()) return;
+            refreshUpdateUi();
+            if (info != null && info.isNewer) {
+                String skipTag = HeadunitPrefs.getUpdateSkipTag(this);
+                if (!userInitiated && skipTag.equals(info.tagName)) {
+                    return;
+                }
+                if (!userInitiated && HeadunitPrefs.isAutoUpdateInstallEnabled(this)) {
+                    Toast.makeText(this, "새 업데이트 " + info.tagName + " 자동 설치 중...", Toast.LENGTH_LONG).show();
+                    startAppUpdateInstall(info);
+                } else {
+                    showUpdateAvailableDialog(info);
+                }
+            } else if (userInitiated) {
+                Toast.makeText(this, msg, Toast.LENGTH_LONG).show();
+            }
+        });
+    }
+
+    private void startAppUpdateInstall(AppUpdater.ReleaseInfo info) {
+        Toast.makeText(this, info.tagName + " 다운로드 시작...", Toast.LENGTH_SHORT).show();
+        AppUpdater.downloadAndInstallAsync(this, info, new AppUpdater.InstallCallback() {
+            @Override
+            public void onProgress(String msg) {
+                if (isFinishing() || isDestroyed()) return;
+                if (mUpdateStatusView != null) {
+                    mUpdateStatusView.setText("현재 버전: v" + AppUpdater.getCurrentVersionName(MainActivity.this)
+                            + " (" + AppUpdater.getCurrentVersionCode(MainActivity.this) + ")\n" + msg);
+                }
+            }
+
+            @Override
+            public void onFinished(boolean ok, String msg) {
+                if (isFinishing() || isDestroyed()) return;
+                refreshUpdateUi();
+                Toast.makeText(MainActivity.this, msg, Toast.LENGTH_LONG).show();
+            }
+        });
+    }
+
+    private void showUpdateAvailableDialog(AppUpdater.ReleaseInfo info) {
+        if (mUpdateDialogShowing || isFinishing() || isDestroyed()) return;
+        mUpdateDialogShowing = true;
+        StringBuilder sb = new StringBuilder();
+        sb.append("현재 버전: v").append(AppUpdater.getCurrentVersionName(this))
+                .append("  →  새 버전: ").append(info.tagName);
+        if (info.assetSize > 0) {
+            sb.append("\n파일: ").append(info.assetName)
+                    .append(" (").append(info.assetSize / 1024).append(" KB)");
+        }
+        if (info.notes != null && !info.notes.isEmpty()) {
+            String notes = info.notes.length() > 400 ? info.notes.substring(0, 400) + "..." : info.notes;
+            sb.append("\n\n").append(notes);
+        }
+        AlertDialog dlg = new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle("새 업데이트가 있습니다")
+                .setMessage(sb.toString())
+                .setPositiveButton("지금 업데이트", (d, w) -> startAppUpdateInstall(info))
+                .setNeutralButton("이 버전 건너뛰기", (d, w) -> {
+                    HeadunitPrefs.setUpdateSkipTag(this, info.tagName);
+                    Toast.makeText(this, info.tagName + " 자동 알림을 건너뜁니다.", Toast.LENGTH_SHORT).show();
+                })
+                .setNegativeButton("나중에", null)
+                .setOnDismissListener(d -> mUpdateDialogShowing = false)
+                .create();
+        dlg.show();
     }
 
     private void refreshMapSettingsLabels() {
