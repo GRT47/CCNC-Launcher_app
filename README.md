@@ -1,0 +1,132 @@
+# BT 헤드유닛 (ccNC Launcher App)
+
+루팅된 안드로이드 스마트폰을 현대·기아 **ccNC 스타일 차량용 블루투스 헤드유닛**으로 동작시키는 독립 Magisk 모듈 + 전용 런처 앱입니다.
+
+- **대상 환경:** Android 12+ (`minSdk 31`, `targetSdk 36`), Magisk 루팅 기기 (실기기 검증: Galaxy S20+ 5G `SM-G986N`, Android 16, Magisk `31.1`, `zygisk_lsposed 2.2.3`)
+- **메인폰 연동:** Android 전용 — [`sender-app` 브랜치](https://github.com/GRT47/CCNC-Launcher_app/tree/sender-app)의 `BtDestSender` 앱과 연동해 지도 앱에서 공유한 목적지를 블루투스로 수신합니다.
+
+---
+
+## 주요 기능
+
+1. **ccNC 스타일 가로 전용 홈 런처**
+   - 홈 화면에 실시간 지도 카드, 시계, 미디어 정보(앨범커버·재생 제어) 표시
+   - 우측 스와이프로 페이지 단위 앱 목록 탐색, 기본 홈 런처(`ROLE_HOME`) 및 기본 전화 앱(`ROLE_DIALER`) 지원
+   - 앱별 DPI 독립 적용 및 앱 자체 볼륨으로 조절 가능한 터치 효과음(`avn_touch_beep.wav`)
+
+2. **블루투스 미디어·통화 (A2DP Sink / AVRCP CT / HFP Client)**
+   - Magisk 모듈(`bt_headunit`)로 `/vendor` 수정 없이 블루투스 헤드유닛 프로파일 활성화
+   - **AAC / SBC 코덱 전환**, 앨범커버(AVRCP BIP), 주소록 기반 발신자 이름 표시, 블루투스 기기명 변경
+   - 페어링된 메인폰이 근처에서 감지되면 자동 연결 시도
+
+3. **네이버지도 연동 전체화면 ccNC HUD & 하단바 통합**
+   - 독립 VirtualDisplay(`BtHeadunitExt`)로 다른 앱 실행 중에도 ccNC 하단바 유지 (겹침/비겹침 모드 선택)
+   - 접근성 서비스(`NavBridgeService`) + LSPosed 훅(`NavMapXposedHook`) 연동으로 안전운행·경로안내·경로 제안 화면을 ccNC HUD(TBT 화살표, 차선 안내, 단속 카메라/구간단속 표시)로 재구성
+
+4. **무화면 블루투스 목적지 수신 (`BtHeadunitDestBridge`)**
+   - 클래식 BT RFCOMM/SPP 서버(UUID `b7b21d6e-4c1a-4f3b-9e8a-7f3a2c1d0001`, **페어링된 기기만 허용**)
+   - 메인폰(`sender-app`)의 지도 앱 **`공유 → 헤드유닛 전송`**을 받아 네이버지도 `경로 제안` 또는 `안내 자동 시작` 실행
+
+5. **GitHub Releases 자동 업데이트**
+   - `설정 → 진단 · 업데이트` 탭에서 `GRT47/CCNC-Launcher_app` 최신 릴리스 자동 확인(6시간 주기) 및 수동 확인
+   - HTTPS GitHub 호스트 제한, `sha256` digest 무결성 검증, 패키지명·버전·서명 키 일치 검증
+   - 루트(`su`) 분리 셸로 `pm install -r` 무중단 설치 후 접근성 서비스(`NavBridgeService`) 복구 및 앱 자동 재실행
+
+---
+
+## 브랜치 및 릴리스 구성
+
+| 브랜치 | 내용 | 최신 릴리스 |
+| --- | --- | --- |
+| **`headunit-app`** (기본) | 헤드유닛 앱(`BtHeadunit.apk`), Magisk 모듈(`bt-headunit-magisk.zip`), RRO 오버레이, Xposed 스텁, 빌드 스크립트 | [headunit-v3.4.0](https://github.com/GRT47/CCNC-Launcher_app/releases/tag/headunit-v3.4.0) |
+| **`sender-app`** | 메인폰(S23+)용 무화면 목적지 전송 앱(`BtDestSender.apk`), 독립 빌드 스크립트 | [sender-v1.1.0](https://github.com/GRT47/CCNC-Launcher_app/releases/tag/sender-v1.1.0) |
+
+---
+
+## 설치 방법
+
+### 1. 헤드유닛 기기 (사전 준비)
+- Magisk 루팅 완료 (`su` 권한 사용 가능)
+- *(선택·권장)* 네이버지도 순수 지도 표시 및 전체화면 ccNC HUD 사용 시 **Zygisk + LSPosed** 설치
+
+### 2. Magisk 모듈 설치
+1. [headunit-v3.4.0 릴리스](https://github.com/GRT47/CCNC-Launcher_app/releases/tag/headunit-v3.4.0)에서 **`bt-headunit-magisk.zip`** 다운로드
+2. **Magisk → 모듈 → 저장소에서 설치**로 ZIP 플래싱 후 재부팅
+   - A2DP Sink, AVRCP Controller, HFP Client, PBAP/MAP Client, Car/Hands-free CoD, AutoFocus RRO, HFP 오디오 라우팅이 적용됩니다.
+
+### 3. 헤드유닛 앱 설치 및 초기 설정
+1. 같은 릴리스에서 **`BtHeadunit.apk`** 다운로드 후 설치 (`adb install -r BtHeadunit.apk` 또는 기기에서 직접 설치)
+2. 앱 실행 후 요청하는 블루투스·통화·연락처·위치·알림 권한 허용
+3. **Magisk 앱**에서 `BT 헤드유닛`의 루트(`su`) 권한 허용
+4. **기본 홈 런처 / 기본 전화 앱 지정:** `설정 → 화면 · 지도`의 `기본 홈 런처`, `기본 전화앱` 버튼 사용
+5. **접근성 서비스 활성화** (네이버지도 하단바 통합·HUD 연동용):
+   - `설정 → 접근성 → 설치된 앱 → BT 헤드유닛 지도 브릿지` 켜기
+   - 또는 ADB:
+     ```bash
+     adb shell settings put secure enabled_accessibility_services com.btbridge.headunit/com.btbridge.headunit.NavBridgeService
+     adb shell settings put secure accessibility_enabled 1
+     ```
+     *(다른 접근성 서비스를 이미 쓰는 경우 기존 값 뒤에 `:`로 이어서 추가하세요.)*
+6. *(LSPosed 사용 시)* LSPosed 관리자에서 **`BT 헤드유닛`** 모듈 활성화 → 적용 대상(Scope)에 **`네이버지도` (`com.nhn.android.nmap`)** 체크 → 네이버지도 강제 종료 후 재실행
+7. *(다른 앱 위 하단바 겹침 모드 사용 시)* `다른 앱 위에 표시` 권한 허용
+
+### 4. 메인폰(Android) 목적지 전송 앱 설치 (선택)
+1. [sender-v1.1.0 릴리스](https://github.com/GRT47/CCNC-Launcher_app/releases/tag/sender-v1.1.0)에서 **`BtDestSender.apk`** 다운로드·설치
+2. `헤드유닛 전송` 앱을 한 번 열어 **근처 기기(블루투스) 권한 허용** 및 페어링된 헤드유닛(`nMirror` 등) 선택 확인
+3. 이후 네이버지도·카카오맵·구글지도·티맵 등에서 **`공유 → 헤드유닛 전송`**을 누르면 앱 화면이 뜨지 않고 백그라운드로 즉시 전송됩니다.
+   - 헤드유닛 `설정 → 화면 · 지도 → BT 목적지 수신 (메인폰 연동)`에서 수신 ON/OFF 및 `경로 제안` / `안내 자동 시작` 모드를 전환할 수 있습니다.
+
+---
+
+## 자동 업데이트 및 참고 사항
+
+- **자동 확인:** 앱 실행 시 마지막 확인으로부터 6시간이 지났으면 GitHub API를 조회하며, 새 버전 발견 시 알림 팝업을 표시합니다.
+- **자동 설치:** `설정 → 진단 · 업데이트 → 자동 설치 ON`을 켜면 확인 즉시 백그라운드에서 다운로드·검증·설치합니다. (기본값은 주행 중 예기치 않은 재시작 방지를 위해 `OFF`)
+- **서명 키 주의:** 기존에 설치된 앱과 **동일한 keystore**로 서명된 APK만 자동 업데이트됩니다.
+- **설치 로그 확인:** 루트 자동 설치 결과는 `/data/local/tmp/bt_headunit_update.log`에 기록됩니다.
+
+---
+
+## 소스에서 직접 빌드 (Gradle 미사용)
+
+### 요구 사항
+- Windows PowerShell
+- Android SDK (`build-tools;36.0.0`, `platforms;android-36`)
+- JDK 11 이상 (`javac`, `jar`, `keytool`)
+- Python 3 (APK `classes.dex` 패키징 및 Magisk ZIP 생성용)
+
+### 빌드 명령
+```powershell
+git clone -b headunit-app https://github.com/GRT47/CCNC-Launcher_app.git
+cd CCNC-Launcher_app
+powershell -ExecutionPolicy Bypass -File .\build.ps1
+```
+
+빌드가 완료되면 `dist\` 폴더에 다음 파일이 생성됩니다.
+- `dist\BtHeadunit.apk`
+- `dist\bt-headunit-magisk.zip`
+- *(선택: `sender-app\` 디렉터리가 함께 있을 때만)* `dist\BtDestSender.apk`
+
+> 서명 키는 저장소 외부의 `%USERPROFILE%\.android\debug.keystore`를 자동으로 사용합니다.
+
+### 새 버전 릴리스 (GitHub CLI)
+`headunit-app/AndroidManifest.xml`의 `versionCode`·`versionName`을 올리고 빌드한 뒤 아래처럼 발행합니다.
+```powershell
+gh release create headunit-v3.4.1 dist\BtHeadunit.apk dist\bt-headunit-magisk.zip `
+  --repo GRT47/CCNC-Launcher_app --target headunit-app `
+  --title "BtHeadunit v3.4.1 (headunit-app)" --notes "versionCode: 50`n변경 내용" --latest
+```
+> 현재 헤드유닛 업데이터는 `/releases/latest`를 조회하므로, `sender-app` 릴리스를 올릴 때는 `--latest=false` 옵션을 붙이세요.
+
+---
+
+## 폴더 구조 (`headunit-app`)
+
+```text
+headunit-app/    # 헤드유닛 런처 앱 소스·리소스·Xposed 진입점
+magisk-module/   # bt_headunit Magisk 모듈 스크립트 및 HFP 오디오 라우팅 설정
+overlay/         # A2DP AutoFocus RRO 오버레이 소스
+xposed-stub/     # 컴파일 전용 Xposed API 스텁 (DEX 미포함)
+touch_beep/      # 터치 효과음 원본 WAV
+build.ps1        # Gradle 미사용 원클릭 빌드 스크립트
+```
