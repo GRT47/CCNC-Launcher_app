@@ -47,7 +47,7 @@
 
 ### 1. 헤드유닛 기기 (사전 준비)
 - Magisk 루팅 완료 (`su` 권한 사용 가능)
-- *(선택·권장)* 네이버지도 순수 지도 표시 및 전체화면 ccNC HUD 사용 시 **Zygisk + LSPosed** 설치
+- **Zygisk + LSPosed** (네이버지도 순수 지도 표시 C안 및 전체화면 ccNC HUD 사용 시 필수 — 실기기 검증: `zygisk_lsposed 2.2.3 (7982)`)
 
 ### 2. Magisk 모듈 설치
 1. [headunit-v3.4.0 릴리스](https://github.com/GRT47/CCNC-Launcher_app/releases/tag/headunit-v3.4.0)에서 **`bt-headunit-magisk.zip`** 다운로드
@@ -67,8 +67,38 @@
      adb shell settings put secure accessibility_enabled 1
      ```
      *(다른 접근성 서비스를 이미 쓰는 경우 기존 값 뒤에 `:`로 이어서 추가하세요.)*
-6. *(LSPosed 사용 시)* LSPosed 관리자에서 **`BT 헤드유닛`** 모듈 활성화 → 적용 대상(Scope)에 **`네이버지도` (`com.nhn.android.nmap`)** 체크 → 네이버지도 강제 종료 후 재실행
+6. **LSPosed 모듈 활성화 및 Scope 지정** (자세한 절차는 아래 **LSPosed 설치 및 연동 설정** 참고)
 7. *(다른 앱 위 하단바 겹침 모드 사용 시)* `다른 앱 위에 표시` 권한 허용
+
+### LSPosed 설치 및 연동 설정
+
+`BT 헤드유닛` 앱은 Xposed 모듈(`com.btbridge.headunit.NavMapXposedHook`)을 내장하고 있습니다. **홈 화면 순수 지도 표시(C안)**와 **전체화면 ccNC HUD**(네이버지도 자체 UI 숨김 및 실시간 TBT·차선·단속 카메라/구간단속 데이터 추출)를 사용하려면 LSPosed가 필요합니다.
+
+> LSPosed가 없어도 기본 런처, 블루투스 미디어/통화, 목적지 수신, 자동 업데이트, 접근성 기반 하단바 통합은 정상 동작합니다. (홈 지도는 A안 또는 전체 UI 모드로 사용)
+
+#### 1) Zygisk 및 LSPosed 설치
+1. **Magisk 앱 → 설정(우상단 톱니바퀴) → `Zygisk` 활성화** 후 재부팅
+2. 호환되는 **LSPosed (Zygisk)** 모듈 ZIP을 받아 **Magisk → 모듈 → 저장소에서 설치** 후 재부팅
+   - 실기기 검증 환경: `zygisk_lsposed 2.2.3 (7982)` / Android 16 / Magisk `31.1`
+   - Android 15·16 등 최신 OS에서는 구버전 공식 LSPosed 대신 호환 포크 버전을 사용해야 할 수 있습니다.
+3. 재부팅 후 LSPosed 관리자에서 **활성(Activated)** 상태를 확인합니다.
+
+#### 2) 모듈 활성화 및 Scope 설정
+1. LSPosed 관리자 → **모듈** → **`BT 헤드유닛`** 선택 → **모듈 활성화** ON
+2. 적용 대상(**Scope**) 목록에서 **`네이버지도` (`com.nhn.android.nmap`)** 체크 (`headunit-app/res/values/arrays.xml`에 기본 등록됨)
+3. 네이버지도를 강제 종료 후 다시 실행합니다.
+   ```bash
+   adb shell am force-stop com.nhn.android.nmap
+   ```
+4. `BT 헤드유닛` 앱의 **`설정 → 화면 · 지도`**에서 아래 옵션을 설정합니다.
+   - 홈 지도 표시 모드: **C안 (LSPosed)**
+   - 전체화면 HUD: **전체화면 ccNC HUD ON**
+
+#### 3) 적용되지 않을 때 체크리스트
+- Magisk `Zygisk` 활성화 및 LSPosed **활성(Activated)** 상태 확인
+- LSPosed `BT 헤드유닛` 모듈 Scope에 **`com.nhn.android.nmap`** 체크 여부 확인
+- APK 수동 업데이트 후에는 `네이버지도`를 반드시 **강제 종료 후 재실행**해야 갱신된 훅이 반영됩니다. *(앱 내 자동 업데이트는 설치 직후 자동으로 `am force-stop com.nhn.android.nmap`을 실행합니다.)*
+- 훅은 헤드유닛의 **VirtualDisplay(`BtHeadunitNav` / `BtHeadunitExt`)** 내부에서 열린 네이버지도에만 적용되며, 일반 실행한 네이버지도 화면에는 영향을 주지 않습니다.
 
 ### 4. 메인폰(Android) 목적지 전송 앱 설치 (선택)
 1. [sender-v1.1.0 릴리스](https://github.com/GRT47/CCNC-Launcher_app/releases/tag/sender-v1.1.0)에서 **`BtDestSender.apk`** 다운로드·설치
