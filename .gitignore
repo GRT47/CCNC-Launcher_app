@@ -1,0 +1,56 @@
+# Build outputs
+build/
+out/
+dist/
+.gradle/
+.externalNativeBuild/
+.cxx/
+captures/
+*.apk
+*.aab
+*.dex
+*.class
+*.o
+*.os
+*.a
+*.so
+*.dylib
+*.dll
+*.exe
+*.zip
+*.img
+*.egg-info/
+__pycache__/
+*.pyc
+*.pyo
+.sconsign.dblite
+
+# Local environment / IDE
+local.properties
+.idea/
+*.iml
+.vscode/
+.DS_Store
+Thumbs.db
+venv/
+.venv/
+node_modules/
+
+# Secrets
+.env
+.env.*
+*.jks
+*.keystore
+*.pem
+*.key
+*.p12
+
+# Logs / dumps / temp
+*.log
+*.bak
+*.orig
+*.rej
+*.tmp
+*.swp
+*~
+*.patch

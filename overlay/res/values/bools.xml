@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Allow A2DP Sink to automatically request AudioFocus on SRC_STR_START / SRC_PLAY -->
+    <bool name="a2dp_sink_automatically_request_audio_focus">true</bool>
+</resources>

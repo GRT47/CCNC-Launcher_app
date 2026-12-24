@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">BT 헤드유닛</string>
+    <string name="nav_bridge_desc">네이버지도 안전운행모드 하단바(도로명·안내종료·메뉴)를 BT 헤드유닛 하단바에 통합합니다.</string>
+</resources>

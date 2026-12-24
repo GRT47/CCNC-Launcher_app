@@ -1,0 +1,6 @@
+id=bt_headunit
+name=BT HeadUnit (A2DP Sink + AVRCP CT + HFP HF)
+version=v1.1.0
+versionCode=110
+author=bt_bridge
+description=Enables standalone Bluetooth Head Unit profiles (A2DP Sink, AVRCP Controller, HFP Client, PBAP/MAP Client), Car/Hands-free CoD, auto audio-focus RRO, and SM-G986N speaker/mic HFP SCO audio routing without modifying /vendor.

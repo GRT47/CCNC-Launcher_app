@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Pole -->
+    <path
+        android:fillColor="@android:color/transparent"
+        android:strokeColor="#FFF1F5F8"
+        android:strokeWidth="1.6"
+        android:strokeLineCap="round"
+        android:pathData="M5.5,4 L5.5,20" />
+    <!-- Flag outline -->
+    <path
+        android:fillColor="@android:color/transparent"
+        android:strokeColor="#FFF1F5F8"
+        android:strokeWidth="1.3"
+        android:strokeLineJoin="round"
+        android:pathData="M6,5 L19,5 L19,14 L6,14 Z" />
+    <!-- Checkered squares -->
+    <path
+        android:fillColor="#FFF1F5F8"
+        android:pathData="M6,5h3.25v3h-3.25z M12.5,5h3.25v3h-3.25z M9.25,8h3.25v3h-3.25z M15.75,8h3.25v3h-3.25z M6,11h3.25v3h-3.25z M12.5,11h3.25v3h-3.25z" />
+</vector>

@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- ccNC deep obsidian palette -->
+    <color name="bg_root">#FF04060A</color>
+    <color name="bg_rail">#FF080C12</color>
+    <color name="bg_card">#D90E141C</color>
+    <color name="bg_card_footer">#FF0B1016</color>
+    <color name="bg_card_alt">#FF151E28</color>
+    <color name="bg_button">#FF1A2430</color>
+    <color name="bg_button_hi">#FF243242</color>
+    <color name="bg_bottom_bar">#EE090D12</color>
+    <color name="stroke_subtle">#2EFFFFFF</color>
+    <color name="stroke_warm">#66CDB3A4</color>
+    <color name="stroke_accent">#FF7EB8C4</color>
+    <color name="accent">#FF7EB8C4</color>
+    <color name="accent_soft">#FF162730</color>
+    <color name="accent_teal">#FF8FC5CF</color>
+    <color name="green">#FF158458</color>
+    <color name="green_dark">#FF0F3828</color>
+    <color name="red">#FFC83A3A</color>
+    <color name="red_dark">#FF421717</color>
+    <color name="amber">#FFDCA24A</color>
+    <color name="text_primary">#FFF1F5F8</color>
+    <color name="text_secondary">#FF99A5B2</color>
+    <color name="text_muted">#FF636F7D</color>
+</resources>

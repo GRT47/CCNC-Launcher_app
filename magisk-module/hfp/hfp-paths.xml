@@ -1,0 +1,40 @@
+<mixer>
+    <path name="hfp-sco">
+        <path name="call-dual-speaker-mic" />
+        <ctl name="TX_DEC0 Volume" value="105" />
+        <ctl name="TX_DEC1 Volume" value="105" />
+        <ctl name="TX_DEC2 Volume" value="105" />
+        <ctl name="QUAT_MI2S_RX SampleRate" value="KHZ_8" />
+        <ctl name="QUAT_MI2S_TX SampleRate" value="KHZ_8" />
+        <ctl name="QUAT_MI2S_RX Channels" value="One" />
+        <ctl name="QUAT_MI2S_TX Channels" value="One" />
+        <!-- Mic uplink: TX3 hostless + AFE loopback to BT RX hostless -->
+        <ctl name="QUAT_MI2S_RX_DL_HL Switch" value="1" />
+        <ctl name="QUAT_MI2S_RX Port Mixer TX_CDC_DMA_TX_3" value="1" />
+        <ctl name="TX_CDC_DMA_TX_3 LOOPBACK Volume" value="8192" />
+        <!-- Call downlink: BT TX -> ASM MultiMedia6 -> phone speakers -->
+        <ctl name="MultiMedia6 Mixer QUAT_MI2S_TX" value="1" />
+        <ctl name="PRI_TDM_RX_0 Audio Mixer MultiMedia6" value="1" />
+    </path>
+
+    <path name="hfp-sco speaker">
+        <path name="hfp-sco" />
+    </path>
+
+    <path name="hfp-sco headphones">
+    </path>
+
+    <path name="hfp-sco-wb">
+        <path name="hfp-sco" />
+        <ctl name="QUAT_MI2S_RX SampleRate" value="KHZ_16" />
+        <ctl name="QUAT_MI2S_TX SampleRate" value="KHZ_16" />
+    </path>
+
+    <path name="hfp-sco-wb speaker">
+        <path name="hfp-sco-wb" />
+    </path>
+
+    <path name="hfp-sco-wb headphones">
+        <path name="hfp-sco headphones" />
+    </path>
+</mixer>
