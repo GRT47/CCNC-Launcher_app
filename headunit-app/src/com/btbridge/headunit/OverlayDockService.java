@@ -57,6 +57,8 @@ public class OverlayDockService extends Service implements MediaBridge.Listener 
     private ImageButton mPlayBtn;
     private String mCurTitle = "재생 중인 미디어 없음";
     private Bitmap mCurArt;
+    private String mLastTrackKey = "";
+    private Bitmap mLastAppliedArt;
     private boolean mPlaying = false;
 
     private final Runnable mSyncVisibility = this::applyVisibility;
@@ -222,6 +224,7 @@ public class OverlayDockService extends Service implements MediaBridge.Listener 
         mPlayBtn = makeBareBtn(uiCtx, d, mPlaying ? R.drawable.ic_pause : R.drawable.ic_play, 12, 12);
         mPlayBtn.setOnClickListener(v -> {
             TouchBeep.play(this);
+            TrackAnim.pulseButton(v);
             if (mMediaBridge != null) mMediaBridge.playPause();
         });
         mini.addView(mPlayBtn, new LinearLayout.LayoutParams(dp(d, 46), dp(d, 46)));
@@ -229,6 +232,7 @@ public class OverlayDockService extends Service implements MediaBridge.Listener 
         ImageButton nextBtn = makeBareBtn(uiCtx, d, R.drawable.ic_next, 12, 12);
         nextBtn.setOnClickListener(v -> {
             TouchBeep.play(this);
+            TrackAnim.pulseButton(v);
             if (mMediaBridge != null) mMediaBridge.next();
         });
         mini.addView(nextBtn, new LinearLayout.LayoutParams(dp(d, 46), dp(d, 46)));
@@ -324,10 +328,23 @@ public class OverlayDockService extends Service implements MediaBridge.Listener 
     public void onMetadataChanged(String title, String artist, String album, long durationMs, Bitmap art, String artStatus) {
         mCurTitle = title;
         mCurArt = art;
-        if (mTitleView != null) mTitleView.setText(title);
-        if (mArtView != null) {
-            if (art != null) mArtView.setImageBitmap(art);
-            else mArtView.setImageResource(R.drawable.ic_launcher);
+        String key = (title != null ? title.trim() : "") + "\n" + (artist != null ? artist.trim() : "");
+        boolean changed = !mLastTrackKey.isEmpty() && !key.equals(mLastTrackKey);
+        boolean artNew = !changed && art != null && art != mLastAppliedArt;
+        mLastTrackKey = key;
+        mLastAppliedArt = art;
+        Runnable apply = () -> {
+            if (mTitleView != null) mTitleView.setText(title);
+            if (mArtView != null) {
+                if (art != null) mArtView.setImageBitmap(art);
+                else mArtView.setImageResource(R.drawable.ic_launcher);
+            }
+        };
+        if (changed) {
+            TrackAnim.slideSwapDock(1, apply, mArtView, mTitleView);
+        } else {
+            apply.run();
+            if (artNew) TrackAnim.fadeInArt(mArtView);
         }
     }
 

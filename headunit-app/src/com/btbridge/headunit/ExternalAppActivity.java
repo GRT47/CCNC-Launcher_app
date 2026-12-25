@@ -7,6 +7,7 @@ import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.DashPathEffect;
@@ -29,6 +30,8 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
 import android.speech.RecognizerIntent;
+import android.telecom.Call;
+import android.telecom.CallAudioState;
 import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
@@ -51,6 +54,7 @@ import android.widget.Toast;
 import android.window.OnBackInvokedCallback;
 import android.window.OnBackInvokedDispatcher;
 
+import java.io.InputStream;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
@@ -70,7 +74,7 @@ import java.util.Locale;
  *  - Applies per-app custom densityDpi without modifying system density or flickering SystemUI.
  */
 public class ExternalAppActivity extends Activity
-        implements MediaBridge.Listener, LiveDisplayBridge.ExtListener, NavBridgeService.Listener {
+        implements MediaBridge.Listener, LiveDisplayBridge.ExtListener, NavBridgeService.Listener, CallStateHub.Listener {
     public static final String EXTRA_PKG = "ext_pkg";
     public static final String EXTRA_ACTIVITY = "ext_activity";
     public static final String EXTRA_URI = "ext_uri";
@@ -78,6 +82,11 @@ public class ExternalAppActivity extends Activity
     public static final String EXTRA_FORCE_URI = "ext_force_uri";
     public static final String EXTRA_AUTO_START = "ext_auto_start";
     public static final String EXTRA_OPEN_NAV_SETTINGS = "ext_open_nav_settings";
+    public static final String EXTRA_PREVIEW_CALL_DOCK = "preview_call_dock";
+    public static final String EXTRA_PREVIEW_MEDIA_CARD = "preview_media_card";
+    public static final String EXTRA_PREVIEW_MEDIA_MODE = "preview_media_mode"; // "card" | "split" | "off"
+    public static final String EXTRA_PREVIEW_ROUTE_TBT = "preview_route_tbt";
+    private static final String KEY_MAP_MEDIA_COLLAPSED = "ccnc_map_media_collapsed";
     private static final int REQ_VOICE_SEARCH = 201;
 
     private final Handler mMain = new Handler(Looper.getMainLooper());
@@ -174,6 +183,22 @@ public class ExternalAppActivity extends Activity
     private View mDockTopLine;
     private LinearLayout mDockLeftGroup;
     private LinearLayout mDockMiniGroup;
+    private LinearLayout mDockCallGroup;
+    private LinearLayout mCallDockTexts;
+    private ImageView mCallDockAvatar;
+    private TextView mCallDockName;
+    private ImageView mCallDockStatusIcon;
+    private TextView mCallDockTimer;
+    private FrameLayout mCallDockMuteBtn;
+    private ImageView mCallDockMuteIcon;
+    private String mCallDockPhotoUri = "";
+    private boolean mCallDockEndedGrace = false;
+    private boolean mPreviewCallDock = false;
+    private boolean mPreviewCallMuted = false;
+    private final Runnable mHideCallDockAfterEnd = () -> {
+        mCallDockEndedGrace = false;
+        updateDockCallVisibility(false);
+    };
     private boolean mDockFloating = false;
     private ImageButton mNavBackBtn;
     private ImageButton mNavHomeBtn;
@@ -308,7 +333,55 @@ public class ExternalAppActivity extends Activity
     private String mCurTitle = "재생 중인 미디어 없음";
     private String mCurArtist = "";
     private Bitmap mCurArt;
+    private long mCurDurationMs = 0L;
+    private PlaybackState mLastPlaybackState;
     private boolean mPlaying = false;
+
+    // Right-side split Media Card on map screen (matched to ccNC split-screen media widget)
+    private LinearLayout mHudMediaCard;
+    private FrameLayout mHudMediaHead;
+    private FrameLayout mHudMediaArtWrap;
+    private TextView mHudMediaSource;
+    private ImageView mHudMediaArt;
+    private CcncMediaPlaceholderView mHudMediaPlaceholder;
+    private TextView mHudMediaTitle;
+    private TextView mHudMediaArtist;
+    private LinearLayout mHudMediaCtrlRow;
+    private ImageButton mHudMediaPrevBtn;
+    private ImageButton mHudMediaPlayBtn;
+    private ImageButton mHudMediaNextBtn;
+    private FrameLayout mHudMediaProgTrack;
+    private View mHudMediaProgFill;
+    private LinearLayout mHudMediaTimeRow;
+    private TextView mHudMediaPos;
+    private TextView mHudMediaDur;
+    private FrameLayout mHudMediaChip;
+    private boolean mMediaCardCollapsed = false;
+    private boolean mHudMediaCompact = false;
+    private boolean mPreviewMediaCard = false;
+    private boolean mPreviewRouteTbt = false;
+    private int mPreviewMediaModeOverride = -1;
+
+    // True ccNC right-side Split-Screen Media Panel (280dp flush-right beside resized mDisplayArea)
+    private LinearLayout mSplitMediaPanel;
+    private FrameLayout mSplitMediaArtWrap;
+    private TextView mSplitMediaSource;
+    private ImageView mSplitMediaArt;
+    private CcncMediaPlaceholderView mSplitMediaPlaceholder;
+    private TextView mSplitMediaTitle;
+    private TextView mSplitMediaArtist;
+    private ImageButton mSplitMediaPlayBtn;
+    private FrameLayout mSplitMediaProgTrack;
+    private View mSplitMediaProgFill;
+    private TextView mSplitMediaPos;
+    private TextView mSplitMediaDur;
+    private FrameLayout mSplitReopenChip;
+    private int mCurrentDisplayRightMarginPx = -1;
+    private boolean mHostNotFocusable = false;
+    private String mLastMediaTrackKey = "";
+    private Bitmap mLastAppliedMediaArt;
+    private int mPendingTrackDir = 0;
+    private long mPendingTrackDirAtMs = 0L;
 
     private OnBackInvokedCallback mBackCallback;
     private boolean mBackCbRegistered = false;
@@ -318,6 +391,8 @@ public class ExternalAppActivity extends Activity
         @Override
         public void run() {
             updateHudClocks();
+            updateCallDockTimer();
+            updateHudMediaProgress();
             mMain.postDelayed(this, 1000L);
         }
     };
@@ -377,10 +452,13 @@ public class ExternalAppActivity extends Activity
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         TouchBeep.init(this);
         readTargetIntent(getIntent());
+        syncWindowFocusFlag();
 
         mLightTf = Typeface.create("sans-serif-light", Typeface.NORMAL);
         mMedTf = Typeface.create("sans-serif-medium", Typeface.NORMAL);
         mLocationManager = getSystemService(LocationManager.class);
+        mMediaCardCollapsed = getSharedPreferences(HeadunitPrefs.PREFS, MODE_PRIVATE)
+                .getBoolean(KEY_MAP_MEDIA_COLLAPSED, false);
         mShowBuiltInDock = HeadunitPrefs.isExternalDockEnabled(this)
                 && HeadunitPrefs.isDockNoOverlapEnabled(this);
 
@@ -410,6 +488,7 @@ public class ExternalAppActivity extends Activity
             mShowBuiltInDock = wantDock;
             if (mDockBar != null) mDockBar.setVisibility(mShowBuiltInDock ? View.VISIBLE : View.GONE);
             OverlayDockService.setHostForeground(mShowBuiltInDock);
+            ActiveCallOverlay.setSuppressedByMap(isMapScreen() && mShowBuiltInDock);
         }
         int wantDaBottom = displayAreaBottomMargin();
         if (mDisplayArea != null && mDisplayArea.getLayoutParams() instanceof FrameLayout.LayoutParams) {
@@ -451,6 +530,7 @@ public class ExternalAppActivity extends Activity
                 if (mDrivingHud != null) mDrivingHud.setVisibility(View.GONE);
                 if (mPreviewHud != null) mPreviewHud.setVisibility(View.GONE);
                 if (mSearchOverlay != null) mSearchOverlay.hide();
+                updateMapMediaLayout();
                 mNavSettingsView.open(0);
             }, 200L);
         }
@@ -464,6 +544,16 @@ public class ExternalAppActivity extends Activity
         MapDisplayProvider.sLaneListener = mLanePushRunnable;
         MapDisplayProvider.sSearchListener = mSearchPushRunnable;
         OverlayDockService.setHostForeground(mShowBuiltInDock);
+        ActiveCallOverlay.setSuppressedByMap(isMapScreen() && mShowBuiltInDock);
+        CallStateHub.addListener(this);
+        if (mPreviewCallDock) {
+            showCallDockPreview();
+        }
+        if (mPreviewMediaCard) {
+            applyPreviewRouteTbt();
+            syncHudMediaCard();
+        }
+        updateMapMediaLayout();
         if (mMediaBridge != null) mMediaBridge.refreshLocalSessions();
         updateBackCallback(true);
         applyImmersiveMode();
@@ -487,6 +577,7 @@ public class ExternalAppActivity extends Activity
                 if (mDrivingHud != null) mDrivingHud.setVisibility(View.GONE);
                 if (mPreviewHud != null) mPreviewHud.setVisibility(View.GONE);
                 if (mSearchOverlay != null) mSearchOverlay.hide();
+                updateMapMediaLayout();
                 mNavSettingsView.open(0);
             }, 200L);
         }
@@ -495,6 +586,7 @@ public class ExternalAppActivity extends Activity
     @Override
     protected void onPause() {
         mMain.removeCallbacks(mClockTick);
+        mMain.removeCallbacks(mHideCallDockAfterEnd);
         mMain.removeCallbacks(mReenterSafeRunnable);
         mReenterSafeScheduled = false;
         stopCompassUpdates();
@@ -508,6 +600,8 @@ public class ExternalAppActivity extends Activity
         if (MapDisplayProvider.sSearchListener == mSearchPushRunnable) {
             MapDisplayProvider.sSearchListener = null;
         }
+        CallStateHub.removeListener(this);
+        ActiveCallOverlay.setSuppressedByMap(false);
         NavBridgeService.setListener(null);
         OverlayDockService.setHostForeground(false);
         super.onPause();
@@ -618,6 +712,14 @@ public class ExternalAppActivity extends Activity
                 ? (SystemClock.uptimeMillis() + 15000L) : 0L;
         mOpenNavSettingsOnStart = intent.getBooleanExtra(EXTRA_OPEN_NAV_SETTINGS, false);
         mNavSettingsFromLauncher = mOpenNavSettingsOnStart;
+        mPreviewCallDock = intent.getBooleanExtra(EXTRA_PREVIEW_CALL_DOCK, false);
+        mPreviewMediaCard = intent.getBooleanExtra(EXTRA_PREVIEW_MEDIA_CARD, false);
+        mPreviewRouteTbt = intent.getBooleanExtra(EXTRA_PREVIEW_ROUTE_TBT, false);
+        String pmm = intent.getStringExtra(EXTRA_PREVIEW_MEDIA_MODE);
+        if ("split".equals(pmm)) mPreviewMediaModeOverride = HeadunitPrefs.MAP_MEDIA_MODE_SPLIT;
+        else if ("card".equals(pmm)) mPreviewMediaModeOverride = HeadunitPrefs.MAP_MEDIA_MODE_CARD;
+        else if ("off".equals(pmm)) mPreviewMediaModeOverride = HeadunitPrefs.MAP_MEDIA_MODE_OFF;
+        else mPreviewMediaModeOverride = -1;
         if (mUri.startsWith("nmap://navigation")) {
             try {
                 Uri nu = Uri.parse(mUri);
@@ -769,6 +871,7 @@ public class ExternalAppActivity extends Activity
                     mLastNavLaunchMs = SystemClock.uptimeMillis();
                     mDrivingHud.setVisibility(View.GONE);
                     mPreviewHud.setVisibility(View.GONE);
+                    updateMapMediaLayout();
                     MapDisplayProvider.sHideExtOverlay = true;
                     LiveDisplayBridge.openExtApp(ExternalAppActivity.this, mExtSurface,
                             mSurfW, mSurfH, effectiveTargetDpi(), HeadunitPrefs.NAVER_MAP_PKG, "", uri, true);
@@ -848,6 +951,7 @@ public class ExternalAppActivity extends Activity
                     mNavSettingsFromLauncher = false;
                     if (mDrivingHud != null) mDrivingHud.setVisibility(View.GONE);
                     if (mPreviewHud != null) mPreviewHud.setVisibility(View.GONE);
+                    updateMapMediaLayout();
                     mNavSettingsView.open(0);
                     return;
                 }
@@ -876,6 +980,7 @@ public class ExternalAppActivity extends Activity
                 }
                 applyBridgeUi(NavBridgeService.getLastState());
                 NavBridgeService.requestScan();
+                syncWindowFocusFlag();
             }
 
             @Override
@@ -900,6 +1005,7 @@ public class ExternalAppActivity extends Activity
                 if (showResultActions) {
                     if (mDrivingHud != null) mDrivingHud.setVisibility(View.GONE);
                     if (mPreviewHud != null) mPreviewHud.setVisibility(View.GONE);
+                    updateMapMediaLayout();
                     MapDisplayProvider.sHideExtOverlay = true;
                 }
             }
@@ -1035,6 +1141,32 @@ public class ExternalAppActivity extends Activity
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
         daLp.bottomMargin = displayAreaBottomMargin();
         root.addView(mDisplayArea, daLp);
+
+        // True ccNC right-side Split-Screen Media Panel (280dp, full height above bottom dock)
+        mSplitMediaPanel = buildSplitMediaPanel();
+        mSplitMediaPanel.setVisibility(View.GONE);
+        FrameLayout.LayoutParams spLp = new FrameLayout.LayoutParams(
+                dp(280), ViewGroup.LayoutParams.MATCH_PARENT, Gravity.END | Gravity.TOP);
+        spLp.bottomMargin = mShowBuiltInDock ? dp(48) : 0;
+        root.addView(mSplitMediaPanel, spLp);
+
+        mSplitReopenChip = new FrameLayout(this);
+        mSplitReopenChip.setBackground(roundRect(0xCC242A32, dp(20), 0x33FFFFFF, 1));
+        mSplitReopenChip.setElevation(dp(6));
+        mSplitReopenChip.setVisibility(View.GONE);
+        mSplitReopenChip.setOnClickListener(v -> {
+            TouchBeep.play(this);
+            setMapMediaCollapsed(false);
+        });
+        ImageView srIv = new ImageView(this);
+        srIv.setImageResource(R.drawable.ic_ccnc_media_box);
+        srIv.setColorFilter(0xFFEAF0F5);
+        mSplitReopenChip.addView(srIv, new FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER));
+        FrameLayout.LayoutParams sChipLp = new FrameLayout.LayoutParams(
+                dp(40), dp(40), Gravity.BOTTOM | Gravity.END);
+        sChipLp.rightMargin = dp(14);
+        sChipLp.bottomMargin = (mShowBuiltInDock ? dp(48) : 0) + dp(14);
+        root.addView(mSplitReopenChip, sChipLp);
 
         mDockBar = buildBottomDock();
         mDockBar.setVisibility(mShowBuiltInDock ? View.VISIBLE : View.GONE);
@@ -1443,6 +1575,8 @@ public class ExternalAppActivity extends Activity
         ImageButton nextBtn = makeBareBtn(R.drawable.ic_next, 12, 12);
         nextBtn.setOnClickListener(v -> {
             TouchBeep.play(this);
+            markPendingTrackDir(1);
+            TrackAnim.pulseButton(v);
             if (mMediaBridge != null) mMediaBridge.next();
         });
         mini.addView(nextBtn, new LinearLayout.LayoutParams(dp(44), dp(44)));
@@ -1450,9 +1584,206 @@ public class ExternalAppActivity extends Activity
         row.addView(mini, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
+        // Right (alternate): active-call status pill replacing media info on map screen
+        mDockCallGroup = buildCallDockGroup();
+        mDockCallGroup.setVisibility(View.GONE);
+        row.addView(mDockCallGroup, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
         wrapper.addView(row, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         return wrapper;
+    }
+
+    private GradientDrawable roundRect(int fill, int radiusPx, int stroke, int strokeDp) {
+        GradientDrawable gd = new GradientDrawable();
+        gd.setColor(fill);
+        gd.setCornerRadius(radiusPx);
+        if (strokeDp > 0 && stroke != Color.TRANSPARENT) {
+            gd.setStroke(Math.max(1, dp(strokeDp)), stroke);
+        }
+        return gd;
+    }
+
+    private LinearLayout buildCallDockGroup() {
+        LinearLayout call = new LinearLayout(this);
+        call.setOrientation(LinearLayout.HORIZONTAL);
+        call.setGravity(Gravity.CENTER_VERTICAL);
+        call.setBackgroundColor(Color.TRANSPARENT);
+        call.setPadding(dp(6), 0, dp(5), 0);
+
+        View accent = new View(this);
+        accent.setBackground(roundRect(0xFF47B385, dp(2), Color.TRANSPARENT, 0));
+        LinearLayout.LayoutParams acLp = new LinearLayout.LayoutParams(dp(3), dp(22));
+        acLp.rightMargin = dp(7);
+        call.addView(accent, acLp);
+
+        LinearLayout infoTap = new LinearLayout(this);
+        infoTap.setOrientation(LinearLayout.HORIZONTAL);
+        infoTap.setGravity(Gravity.CENTER_VERTICAL);
+        infoTap.setOnClickListener(v -> {
+            TouchBeep.play(this);
+            if (mPreviewCallDock) {
+                mPreviewCallDock = false;
+                updateDockCallVisibility(false);
+                return;
+            }
+            Intent ui = new Intent(this, InCallActivity.class);
+            ui.putExtra(InCallActivity.EXTRA_FORCE_FULLSCREEN, true);
+            ui.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
+                    | Intent.FLAG_ACTIVITY_SINGLE_TOP
+                    | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
+            try { startActivity(ui); } catch (Throwable ignored) {}
+        });
+
+        mCallDockAvatar = new ImageView(this);
+        mCallDockAvatar.setImageResource(R.drawable.ic_ccnc_call_avatar);
+        mCallDockAvatar.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        mCallDockAvatar.setClipToOutline(true);
+        mCallDockAvatar.setOutlineProvider(new android.view.ViewOutlineProvider() {
+            @Override
+            public void getOutline(View view, android.graphics.Outline outline) {
+                outline.setOval(0, 0, view.getWidth(), view.getHeight());
+            }
+        });
+        infoTap.addView(mCallDockAvatar, new LinearLayout.LayoutParams(dp(30), dp(30)));
+
+        mCallDockTexts = new LinearLayout(this);
+        mCallDockTexts.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams ctLp = new LinearLayout.LayoutParams(dp(128), ViewGroup.LayoutParams.WRAP_CONTENT);
+        ctLp.leftMargin = dp(8);
+
+        mCallDockName = new TextView(this);
+        mCallDockName.setText("000-0000-0000");
+        mCallDockName.setTextColor(0xFFF0F4F8);
+        mCallDockName.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+        mCallDockName.setTypeface(mLightTf);
+        mCallDockName.setFontFeatureSettings("tnum");
+        mCallDockName.setIncludeFontPadding(false);
+        mCallDockName.setMaxLines(1);
+        mCallDockName.setEllipsize(TextUtils.TruncateAt.END);
+        mCallDockTexts.addView(mCallDockName);
+
+        LinearLayout stRow = new LinearLayout(this);
+        stRow.setOrientation(LinearLayout.HORIZONTAL);
+        stRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams srLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        srLp.topMargin = dp(2);
+
+        mCallDockStatusIcon = new ImageView(this);
+        mCallDockStatusIcon.setImageResource(R.drawable.ic_ccnc_call_in);
+        mCallDockStatusIcon.setColorFilter(0xFF47B385);
+        LinearLayout.LayoutParams siLp = new LinearLayout.LayoutParams(dp(10), dp(10));
+        siLp.rightMargin = dp(4);
+        stRow.addView(mCallDockStatusIcon, siLp);
+
+        mCallDockTimer = new TextView(this);
+        mCallDockTimer.setText("0:00");
+        mCallDockTimer.setTextColor(0xFF7CD3AD);
+        mCallDockTimer.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
+        mCallDockTimer.setTypeface(mLightTf);
+        mCallDockTimer.setFontFeatureSettings("tnum");
+        mCallDockTimer.setIncludeFontPadding(false);
+        mCallDockTimer.setSingleLine(true);
+        stRow.addView(mCallDockTimer);
+        mCallDockTexts.addView(stRow, srLp);
+
+        infoTap.addView(mCallDockTexts, ctLp);
+        call.addView(infoTap, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        mCallDockMuteBtn = new FrameLayout(this);
+        mCallDockMuteBtn.setBackground(roundRect(0xFF25303C, dp(16), 0x22FFFFFF, 1));
+        mCallDockMuteBtn.setOnClickListener(v -> {
+            TouchBeep.play(this);
+            if (mPreviewCallDock) {
+                mPreviewCallMuted = !mPreviewCallMuted;
+                updateCallDockMuteUi(mPreviewCallMuted);
+                return;
+            }
+            CallStateHub.toggleMute();
+        });
+        mCallDockMuteIcon = new ImageView(this);
+        mCallDockMuteIcon.setImageResource(R.drawable.ic_ccnc_mic_off);
+        mCallDockMuteIcon.setColorFilter(0xFFDDE5ED);
+        mCallDockMuteBtn.addView(mCallDockMuteIcon, new FrameLayout.LayoutParams(dp(16), dp(16), Gravity.CENTER));
+        LinearLayout.LayoutParams mbLp = new LinearLayout.LayoutParams(dp(32), dp(32));
+        mbLp.leftMargin = dp(6);
+        call.addView(mCallDockMuteBtn, mbLp);
+
+        FrameLayout endBtn = new FrameLayout(this);
+        endBtn.setBackground(roundRect(0xFFAE4559, dp(8), Color.TRANSPARENT, 0));
+        endBtn.setOnClickListener(v -> {
+            TouchBeep.play(this);
+            if (mPreviewCallDock) {
+                mPreviewCallDock = false;
+                updateDockCallVisibility(false);
+                return;
+            }
+            CallStateHub.rejectOrDisconnect();
+        });
+        ImageView endIv = new ImageView(this);
+        endIv.setImageResource(R.drawable.ic_ccnc_call_end);
+        endBtn.addView(endIv, new FrameLayout.LayoutParams(dp(16), dp(16), Gravity.CENTER));
+        LinearLayout.LayoutParams ebLp = new LinearLayout.LayoutParams(dp(36), dp(32));
+        ebLp.leftMargin = dp(6);
+        call.addView(endBtn, ebLp);
+
+        return call;
+    }
+
+    private boolean isMapScreen() {
+        if (mPkg == null || mPkg.isEmpty()) return false;
+        if (HeadunitPrefs.NAVER_MAP_PKG.equals(mPkg)) return true;
+        return mPkg.equals(HeadunitPrefs.resolveBestMapPkg(this));
+    }
+
+    private void showCallDockPreview() {
+        if (mCallDockAvatar != null) mCallDockAvatar.setImageResource(R.drawable.ic_ccnc_call_avatar);
+        if (mCallDockName != null) mCallDockName.setText("000-0000-0000");
+        if (mCallDockStatusIcon != null) mCallDockStatusIcon.setColorFilter(0xFF47B385);
+        if (mCallDockTimer != null) {
+            mCallDockTimer.setText("0:15");
+            mCallDockTimer.setTextColor(0xFF7CD3AD);
+        }
+        updateCallDockMuteUi(mPreviewCallMuted);
+        updateDockCallVisibility(true);
+    }
+
+    private void updateDockCallVisibility(boolean showCall) {
+        if (mDockCallGroup != null) mDockCallGroup.setVisibility(showCall ? View.VISIBLE : View.GONE);
+        if (mDockMiniGroup != null) mDockMiniGroup.setVisibility(showCall ? View.GONE : View.VISIBLE);
+    }
+
+    private void updateCallDockMuteUi(boolean muted) {
+        if (mCallDockMuteBtn == null || mCallDockMuteIcon == null) return;
+        mCallDockMuteBtn.setBackground(roundRect(muted ? 0xFF1A4354 : 0xFF25303C,
+                dp(16), muted ? 0xFF32AFDC : 0x22FFFFFF, 1));
+        mCallDockMuteIcon.setColorFilter(muted ? 0xFF32AFDC : 0xFFDDE5ED);
+    }
+
+    private void updateCallDockTimer() {
+        if (mPreviewCallDock || mCallDockEndedGrace || mCallDockTimer == null) return;
+        if (mDockCallGroup == null || mDockCallGroup.getVisibility() != View.VISIBLE) return;
+        Call c = CallStateHub.getPrimaryCall();
+        if (c == null || c.getDetails() == null) return;
+        int st = c.getDetails().getState();
+        if (st == Call.STATE_ACTIVE) {
+            long connectMs = c.getDetails().getConnectTimeMillis();
+            if (connectMs <= 0L) {
+                mCallDockTimer.setText("0:00");
+            } else {
+                long sec = Math.max(0L, (System.currentTimeMillis() - connectMs) / 1000L);
+                mCallDockTimer.setText(String.format(Locale.US, "%d:%02d", sec / 60L, sec % 60L));
+            }
+            mCallDockTimer.setTextColor(0xFF7CD3AD);
+            if (mCallDockStatusIcon != null) mCallDockStatusIcon.setColorFilter(0xFF47B385);
+        } else {
+            mCallDockTimer.setText(CallStateHub.stateLabel(st));
+            mCallDockTimer.setTextColor(0xFF9FB0C0);
+            if (mCallDockStatusIcon != null) mCallDockStatusIcon.setColorFilter(0xFF9FB0C0);
+        }
     }
 
     private TextView makeDockActionBtn(String label, int bg, int fg) {
@@ -1494,6 +1825,7 @@ public class ExternalAppActivity extends Activity
             if (mSearchOverlay != null) {
                 mDrivingHud.setVisibility(View.GONE);
                 mPreviewHud.setVisibility(View.GONE);
+                updateMapMediaLayout();
                 mSearchOverlay.openSearchInput();
                 return;
             }
@@ -1515,6 +1847,7 @@ public class ExternalAppActivity extends Activity
                 mNavSettingsFromLauncher = false;
                 if (mDrivingHud != null) mDrivingHud.setVisibility(View.GONE);
                 if (mPreviewHud != null) mPreviewHud.setVisibility(View.GONE);
+                updateMapMediaLayout();
                 mNavSettingsView.open(0);
                 return true;
             }
@@ -1805,7 +2138,663 @@ public class ExternalAppActivity extends Activity
         lnLp.bottomMargin = 0;
         hud.addView(mHudLaneCard, lnLp);
 
+        // --- Right-side Split Media Card (exact match to ccNC split-screen media widget) ---
+        mHudMediaCard = buildHudMediaCard();
+        FrameLayout.LayoutParams mcLp = new FrameLayout.LayoutParams(
+                dp(266), ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM | Gravity.END);
+        mcLp.rightMargin = dp(14);
+        mcLp.bottomMargin = dp(14);
+        hud.addView(mHudMediaCard, mcLp);
+
+        // Collapsed reopen chip (shown when user collapses media card or while TBT card is active)
+        mHudMediaChip = new FrameLayout(this);
+        mHudMediaChip.setBackground(roundRect(0xCC242A32, dp(20), 0x33FFFFFF, 1));
+        mHudMediaChip.setElevation(dp(6));
+        mHudMediaChip.setVisibility(View.GONE);
+        mHudMediaChip.setOnClickListener(v -> {
+            TouchBeep.play(this);
+            setMapMediaCollapsed(false);
+        });
+        ImageView chipIv = new ImageView(this);
+        chipIv.setImageResource(R.drawable.ic_ccnc_media_box);
+        chipIv.setColorFilter(0xFFEAF0F5);
+        mHudMediaChip.addView(chipIv, new FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER));
+        FrameLayout.LayoutParams chipLp = new FrameLayout.LayoutParams(
+                dp(40), dp(40), Gravity.BOTTOM | Gravity.END);
+        chipLp.rightMargin = dp(14);
+        chipLp.bottomMargin = dp(14);
+        hud.addView(mHudMediaChip, chipLp);
+
+        syncHudMediaCard();
         return hud;
+    }
+
+    private LinearLayout buildHudMediaCard() {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackground(roundRect(0xCC242A32, dp(8), 0x2EFFFFFF, 1));
+        card.setPadding(dp(18), dp(12), dp(18), dp(14));
+        card.setElevation(dp(8));
+        card.setClickable(true);
+
+        // Header: centered source title + subtle top-right collapse X
+        mHudMediaHead = new FrameLayout(this);
+        FrameLayout head = mHudMediaHead;
+        mHudMediaSource = new TextView(this);
+        mHudMediaSource.setText("블루투스 오디오");
+        mHudMediaSource.setTextColor(0xFFF2F6FA);
+        mHudMediaSource.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f);
+        mHudMediaSource.setTypeface(mMedTf);
+        mHudMediaSource.setGravity(Gravity.CENTER);
+        mHudMediaSource.setSingleLine(true);
+        mHudMediaSource.setEllipsize(TextUtils.TruncateAt.END);
+        head.addView(mHudMediaSource, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
+
+        TextView closeX = new TextView(this);
+        closeX.setText("✕");
+        closeX.setTextColor(0xFFA8B3BE);
+        closeX.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+        closeX.setGravity(Gravity.CENTER);
+        closeX.setOnClickListener(v -> {
+            TouchBeep.play(this);
+            setMapMediaCollapsed(true);
+        });
+        head.addView(closeX, new FrameLayout.LayoutParams(
+                dp(26), dp(26), Gravity.END | Gravity.CENTER_VERTICAL));
+        card.addView(head, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(26)));
+
+        // Square Album Art (placeholder + real bitmap)
+        mHudMediaArtWrap = new FrameLayout(this);
+        FrameLayout artWrap = mHudMediaArtWrap;
+        artWrap.setOnClickListener(v -> {
+            TouchBeep.play(this);
+            returnToHeadunit("media");
+        });
+        mHudMediaPlaceholder = new CcncMediaPlaceholderView(this, dp(6));
+        artWrap.addView(mHudMediaPlaceholder, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        mHudMediaArt = new ImageView(this);
+        mHudMediaArt.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        mHudMediaArt.setClipToOutline(true);
+        mHudMediaArt.setOutlineProvider(new android.view.ViewOutlineProvider() {
+            @Override
+            public void getOutline(View view, android.graphics.Outline outline) {
+                outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), dp(6));
+            }
+        });
+        mHudMediaArt.setVisibility(View.GONE);
+        artWrap.addView(mHudMediaArt, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        LinearLayout.LayoutParams awLp = new LinearLayout.LayoutParams(dp(134), dp(134));
+        awLp.gravity = Gravity.CENTER_HORIZONTAL;
+        awLp.topMargin = dp(10);
+        card.addView(artWrap, awLp);
+
+        // Title & Artist
+        mHudMediaTitle = new TextView(this);
+        mHudMediaTitle.setText("재생 중인 미디어 없음");
+        mHudMediaTitle.setTextColor(0xFFFFFFFF);
+        mHudMediaTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f);
+        mHudMediaTitle.setTypeface(mMedTf);
+        mHudMediaTitle.setGravity(Gravity.CENTER);
+        mHudMediaTitle.setSingleLine(true);
+        mHudMediaTitle.setEllipsize(TextUtils.TruncateAt.END);
+        mHudMediaTitle.setIncludeFontPadding(false);
+        mHudMediaTitle.setOnClickListener(v -> {
+            TouchBeep.play(this);
+            returnToHeadunit("media");
+        });
+        LinearLayout.LayoutParams ttLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        ttLp.topMargin = dp(12);
+        card.addView(mHudMediaTitle, ttLp);
+
+        mHudMediaArtist = new TextView(this);
+        mHudMediaArtist.setText("");
+        mHudMediaArtist.setTextColor(0xFFC2CBD4);
+        mHudMediaArtist.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+        mHudMediaArtist.setTypeface(mLightTf);
+        mHudMediaArtist.setGravity(Gravity.CENTER);
+        mHudMediaArtist.setSingleLine(true);
+        mHudMediaArtist.setEllipsize(TextUtils.TruncateAt.END);
+        mHudMediaArtist.setIncludeFontPadding(false);
+        LinearLayout.LayoutParams atLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        atLp.topMargin = dp(3);
+        card.addView(mHudMediaArtist, atLp);
+
+        // Transport Controls: prev | play/pause | next
+        mHudMediaCtrlRow = new LinearLayout(this);
+        LinearLayout ctrlRow = mHudMediaCtrlRow;
+        ctrlRow.setOrientation(LinearLayout.HORIZONTAL);
+        ctrlRow.setGravity(Gravity.CENTER_VERTICAL);
+        mHudMediaPrevBtn = makeBareBtn(R.drawable.ic_prev, 10, 6);
+        mHudMediaPrevBtn.setColorFilter(0xFFFFFFFF);
+        mHudMediaPrevBtn.setOnClickListener(v -> {
+            TouchBeep.play(this);
+            markPendingTrackDir(-1);
+            TrackAnim.pulseButton(v);
+            if (mMediaBridge != null) mMediaBridge.previous();
+        });
+        ctrlRow.addView(mHudMediaPrevBtn, new LinearLayout.LayoutParams(0, dp(36), 1f));
+
+        mHudMediaPlayBtn = makeBareBtn(mPlaying ? R.drawable.ic_pause : R.drawable.ic_play, 10, 5);
+        mHudMediaPlayBtn.setColorFilter(0xFFFFFFFF);
+        mHudMediaPlayBtn.setOnClickListener(v -> {
+            TouchBeep.play(this);
+            TrackAnim.pulseButton(v);
+            if (mMediaBridge != null) mMediaBridge.playPause();
+        });
+        ctrlRow.addView(mHudMediaPlayBtn, new LinearLayout.LayoutParams(0, dp(36), 1f));
+
+        mHudMediaNextBtn = makeBareBtn(R.drawable.ic_next, 10, 6);
+        mHudMediaNextBtn.setColorFilter(0xFFFFFFFF);
+        mHudMediaNextBtn.setOnClickListener(v -> {
+            TouchBeep.play(this);
+            markPendingTrackDir(1);
+            TrackAnim.pulseButton(v);
+            if (mMediaBridge != null) mMediaBridge.next();
+        });
+        ctrlRow.addView(mHudMediaNextBtn, new LinearLayout.LayoutParams(0, dp(36), 1f));
+
+        LinearLayout.LayoutParams crLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        crLp.topMargin = dp(12);
+        card.addView(ctrlRow, crLp);
+
+        // Progress Bar (cream-peach accent matching ccNC ref & Media screen)
+        mHudMediaProgTrack = new FrameLayout(this);
+        mHudMediaProgTrack.setBackground(roundRect(0x4DFFFFFF, dp(2), Color.TRANSPARENT, 0));
+        mHudMediaProgFill = new View(this);
+        mHudMediaProgFill.setBackground(roundRect(0xFFE8BA96, dp(2), Color.TRANSPARENT, 0));
+        mHudMediaProgTrack.addView(mHudMediaProgFill, new FrameLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT));
+        LinearLayout.LayoutParams ptLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(3));
+        ptLp.topMargin = dp(12);
+        card.addView(mHudMediaProgTrack, ptLp);
+
+        // Elapsed / Total Time row
+        mHudMediaTimeRow = new LinearLayout(this);
+        LinearLayout timeRow = mHudMediaTimeRow;
+        timeRow.setOrientation(LinearLayout.HORIZONTAL);
+        mHudMediaPos = new TextView(this);
+        mHudMediaPos.setText("0:00");
+        mHudMediaPos.setTextColor(0xFFEEF2F6);
+        mHudMediaPos.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+        mHudMediaPos.setFontFeatureSettings("tnum");
+        mHudMediaPos.setIncludeFontPadding(false);
+        timeRow.addView(mHudMediaPos, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        mHudMediaDur = new TextView(this);
+        mHudMediaDur.setText("0:00");
+        mHudMediaDur.setTextColor(0xFFB5BFC9);
+        mHudMediaDur.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+        mHudMediaDur.setFontFeatureSettings("tnum");
+        mHudMediaDur.setGravity(Gravity.END);
+        mHudMediaDur.setIncludeFontPadding(false);
+        timeRow.addView(mHudMediaDur, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        LinearLayout.LayoutParams trLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        trLp.topMargin = dp(6);
+        card.addView(timeRow, trLp);
+
+        return card;
+    }
+
+    private LinearLayout buildSplitMediaPanel() {
+        LinearLayout panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.HORIZONTAL);
+        panel.setBackgroundColor(0xFF0E141B);
+        panel.setClickable(true);
+
+        // Crisp 1dp ccNC vertical split divider on left edge
+        View leftDiv = new View(this);
+        leftDiv.setBackgroundColor(0x28FFFFFF);
+        panel.addView(leftDiv, new LinearLayout.LayoutParams(Math.max(1, dp(1)), ViewGroup.LayoutParams.MATCH_PARENT));
+
+        LinearLayout inner = new LinearLayout(this);
+        inner.setOrientation(LinearLayout.VERTICAL);
+        inner.setPadding(dp(22), dp(12), dp(22), dp(18));
+
+        // Top Header: centered source + collapse button
+        FrameLayout head = new FrameLayout(this);
+        mSplitMediaSource = new TextView(this);
+        mSplitMediaSource.setText("블루투스 오디오");
+        mSplitMediaSource.setTextColor(0xFFF0F4F8);
+        mSplitMediaSource.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f);
+        mSplitMediaSource.setTypeface(mMedTf);
+        mSplitMediaSource.setGravity(Gravity.CENTER);
+        mSplitMediaSource.setSingleLine(true);
+        mSplitMediaSource.setEllipsize(TextUtils.TruncateAt.END);
+        head.addView(mSplitMediaSource, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
+
+        TextView closeX = new TextView(this);
+        closeX.setText("✕");
+        closeX.setTextColor(0xFFA0ACB8);
+        closeX.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+        closeX.setGravity(Gravity.CENTER);
+        closeX.setOnClickListener(v -> {
+            TouchBeep.play(this);
+            setMapMediaCollapsed(true);
+        });
+        head.addView(closeX, new FrameLayout.LayoutParams(
+                dp(28), dp(28), Gravity.END | Gravity.CENTER_VERTICAL));
+        inner.addView(head, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(32)));
+
+        // Centered vertical content stack
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+        body.setGravity(Gravity.CENTER);
+
+        mSplitMediaArtWrap = new FrameLayout(this);
+        FrameLayout artWrap = mSplitMediaArtWrap;
+        artWrap.setOnClickListener(v -> {
+            TouchBeep.play(this);
+            returnToHeadunit("media");
+        });
+        mSplitMediaPlaceholder = new CcncMediaPlaceholderView(this, dp(8));
+        artWrap.addView(mSplitMediaPlaceholder, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        mSplitMediaArt = new ImageView(this);
+        mSplitMediaArt.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        mSplitMediaArt.setClipToOutline(true);
+        mSplitMediaArt.setOutlineProvider(new android.view.ViewOutlineProvider() {
+            @Override
+            public void getOutline(View view, android.graphics.Outline outline) {
+                outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), dp(8));
+            }
+        });
+        mSplitMediaArt.setVisibility(View.GONE);
+        artWrap.addView(mSplitMediaArt, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        body.addView(artWrap, new LinearLayout.LayoutParams(dp(174), dp(174)));
+
+        mSplitMediaTitle = new TextView(this);
+        mSplitMediaTitle.setText("재생 중인 미디어 없음");
+        mSplitMediaTitle.setTextColor(0xFFFFFFFF);
+        mSplitMediaTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f);
+        mSplitMediaTitle.setTypeface(mMedTf);
+        mSplitMediaTitle.setGravity(Gravity.CENTER);
+        mSplitMediaTitle.setSingleLine(true);
+        mSplitMediaTitle.setEllipsize(TextUtils.TruncateAt.END);
+        mSplitMediaTitle.setIncludeFontPadding(false);
+        mSplitMediaTitle.setOnClickListener(v -> {
+            TouchBeep.play(this);
+            returnToHeadunit("media");
+        });
+        LinearLayout.LayoutParams ttLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        ttLp.topMargin = dp(16);
+        body.addView(mSplitMediaTitle, ttLp);
+
+        mSplitMediaArtist = new TextView(this);
+        mSplitMediaArtist.setText("");
+        mSplitMediaArtist.setTextColor(0xFFAAB6C2);
+        mSplitMediaArtist.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+        mSplitMediaArtist.setTypeface(mLightTf);
+        mSplitMediaArtist.setGravity(Gravity.CENTER);
+        mSplitMediaArtist.setSingleLine(true);
+        mSplitMediaArtist.setEllipsize(TextUtils.TruncateAt.END);
+        mSplitMediaArtist.setIncludeFontPadding(false);
+        LinearLayout.LayoutParams atLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        atLp.topMargin = dp(4);
+        body.addView(mSplitMediaArtist, atLp);
+
+        LinearLayout ctrlRow = new LinearLayout(this);
+        ctrlRow.setOrientation(LinearLayout.HORIZONTAL);
+        ctrlRow.setGravity(Gravity.CENTER_VERTICAL);
+        ImageButton prevBtn = makeBareBtn(R.drawable.ic_prev, 12, 7);
+        prevBtn.setColorFilter(0xFFFFFFFF);
+        prevBtn.setOnClickListener(v -> {
+            TouchBeep.play(this);
+            markPendingTrackDir(-1);
+            TrackAnim.pulseButton(v);
+            if (mMediaBridge != null) mMediaBridge.previous();
+        });
+        ctrlRow.addView(prevBtn, new LinearLayout.LayoutParams(0, dp(42), 1f));
+
+        mSplitMediaPlayBtn = makeBareBtn(mPlaying ? R.drawable.ic_pause : R.drawable.ic_play, 12, 6);
+        mSplitMediaPlayBtn.setColorFilter(0xFFFFFFFF);
+        mSplitMediaPlayBtn.setOnClickListener(v -> {
+            TouchBeep.play(this);
+            TrackAnim.pulseButton(v);
+            if (mMediaBridge != null) mMediaBridge.playPause();
+        });
+        ctrlRow.addView(mSplitMediaPlayBtn, new LinearLayout.LayoutParams(0, dp(42), 1f));
+
+        ImageButton nextBtn = makeBareBtn(R.drawable.ic_next, 12, 7);
+        nextBtn.setColorFilter(0xFFFFFFFF);
+        nextBtn.setOnClickListener(v -> {
+            TouchBeep.play(this);
+            markPendingTrackDir(1);
+            TrackAnim.pulseButton(v);
+            if (mMediaBridge != null) mMediaBridge.next();
+        });
+        ctrlRow.addView(nextBtn, new LinearLayout.LayoutParams(0, dp(42), 1f));
+        LinearLayout.LayoutParams crLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        crLp.topMargin = dp(18);
+        body.addView(ctrlRow, crLp);
+
+        mSplitMediaProgTrack = new FrameLayout(this);
+        mSplitMediaProgTrack.setBackground(roundRect(0x38FFFFFF, dp(2), Color.TRANSPARENT, 0));
+        mSplitMediaProgFill = new View(this);
+        mSplitMediaProgFill.setBackground(roundRect(0xFFE8BA96, dp(2), Color.TRANSPARENT, 0));
+        mSplitMediaProgTrack.addView(mSplitMediaProgFill, new FrameLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT));
+        LinearLayout.LayoutParams ptLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(3));
+        ptLp.topMargin = dp(18);
+        body.addView(mSplitMediaProgTrack, ptLp);
+
+        LinearLayout timeRow = new LinearLayout(this);
+        timeRow.setOrientation(LinearLayout.HORIZONTAL);
+        mSplitMediaPos = new TextView(this);
+        mSplitMediaPos.setText("0:00");
+        mSplitMediaPos.setTextColor(0xFFEEF2F6);
+        mSplitMediaPos.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        mSplitMediaPos.setFontFeatureSettings("tnum");
+        mSplitMediaPos.setIncludeFontPadding(false);
+        timeRow.addView(mSplitMediaPos, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        mSplitMediaDur = new TextView(this);
+        mSplitMediaDur.setText("0:00");
+        mSplitMediaDur.setTextColor(0xFFA6B2BE);
+        mSplitMediaDur.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        mSplitMediaDur.setFontFeatureSettings("tnum");
+        mSplitMediaDur.setGravity(Gravity.END);
+        mSplitMediaDur.setIncludeFontPadding(false);
+        timeRow.addView(mSplitMediaDur, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        LinearLayout.LayoutParams trLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        trLp.topMargin = dp(7);
+        body.addView(timeRow, trLp);
+
+        inner.addView(body, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        panel.addView(inner, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+        return panel;
+    }
+
+    private int effectiveMapMediaMode() {
+        return mPreviewMediaModeOverride >= 0
+                ? mPreviewMediaModeOverride
+                : HeadunitPrefs.getMapMediaMode(this);
+    }
+
+    private void setMapMediaCollapsed(boolean collapsed) {
+        mMediaCardCollapsed = collapsed;
+        getSharedPreferences(HeadunitPrefs.PREFS, MODE_PRIVATE)
+                .edit().putBoolean(KEY_MAP_MEDIA_COLLAPSED, collapsed).apply();
+        updateHudMediaCardVisibility();
+    }
+
+    private void applyPreviewRouteTbt() {
+        if (!mPreviewRouteTbt || mHudTurn1Card == null || mHudTurn2Card == null) return;
+        mHudTurn2Card.setVisibility(View.VISIBLE);
+        mHudTurn2Arrow.setTurnType("L");
+        mHudTurn2DistView.setText("2.4");
+        mHudTurn2UnitView.setText("km");
+        mHudTurn2Card.setBackground(makeCornerBox(0xEA343A48, dp(8), 0, 0, 0));
+
+        mHudTurn1Card.setVisibility(View.VISIBLE);
+        mHudTurn1Arrow.setTurnType("R");
+        mHudTurn1DistView.setText("300");
+        mHudTurn1UnitView.setText("m");
+        mHudTurn1RoadView.setText("보은대로");
+        mHudTurn1RoadView.setVisibility(View.VISIBLE);
+    }
+
+    private void applyHudMediaCardMode(boolean compact) {
+        if (mHudMediaCard == null || mHudMediaCompact == compact) return;
+        mHudMediaCompact = compact;
+        mHudMediaCard.setPadding(
+                dp(compact ? 16 : 18),
+                dp(compact ? 9 : 12),
+                dp(compact ? 16 : 18),
+                dp(compact ? 10 : 14));
+        if (mHudMediaCard.getLayoutParams() instanceof FrameLayout.LayoutParams) {
+            FrameLayout.LayoutParams mcLp = (FrameLayout.LayoutParams) mHudMediaCard.getLayoutParams();
+            mcLp.bottomMargin = dp(compact ? 10 : 14);
+            mHudMediaCard.setLayoutParams(mcLp);
+        }
+        if (mHudMediaHead != null) {
+            mHudMediaHead.getLayoutParams().height = dp(compact ? 22 : 26);
+        }
+        if (mHudMediaSource != null) {
+            mHudMediaSource.setTextSize(TypedValue.COMPLEX_UNIT_SP, compact ? 14f : 16f);
+        }
+        if (mHudMediaArtWrap != null) {
+            LinearLayout.LayoutParams awLp = (LinearLayout.LayoutParams) mHudMediaArtWrap.getLayoutParams();
+            int sz = dp(compact ? 82 : 134);
+            awLp.width = sz;
+            awLp.height = sz;
+            awLp.topMargin = dp(compact ? 5 : 10);
+            mHudMediaArtWrap.setLayoutParams(awLp);
+        }
+        if (mHudMediaTitle != null) {
+            mHudMediaTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, compact ? 14f : 15.5f);
+            LinearLayout.LayoutParams ttLp = (LinearLayout.LayoutParams) mHudMediaTitle.getLayoutParams();
+            ttLp.topMargin = dp(compact ? 6 : 12);
+            mHudMediaTitle.setLayoutParams(ttLp);
+        }
+        if (mHudMediaArtist != null) {
+            mHudMediaArtist.setTextSize(TypedValue.COMPLEX_UNIT_SP, compact ? 11.5f : 13f);
+            LinearLayout.LayoutParams atLp = (LinearLayout.LayoutParams) mHudMediaArtist.getLayoutParams();
+            atLp.topMargin = dp(compact ? 2 : 3);
+            mHudMediaArtist.setLayoutParams(atLp);
+        }
+        if (mHudMediaCtrlRow != null) {
+            LinearLayout.LayoutParams crLp = (LinearLayout.LayoutParams) mHudMediaCtrlRow.getLayoutParams();
+            crLp.topMargin = dp(compact ? 6 : 12);
+            mHudMediaCtrlRow.setLayoutParams(crLp);
+            int bh = dp(compact ? 30 : 36);
+            int pv = dp(compact ? 4 : 6);
+            for (ImageButton b : new ImageButton[]{mHudMediaPrevBtn, mHudMediaPlayBtn, mHudMediaNextBtn}) {
+                if (b == null) continue;
+                b.getLayoutParams().height = bh;
+                b.setPadding(dp(10), b == mHudMediaPlayBtn ? dp(compact ? 3 : 5) : pv, dp(10),
+                        b == mHudMediaPlayBtn ? dp(compact ? 3 : 5) : pv);
+            }
+        }
+        if (mHudMediaProgTrack != null) {
+            LinearLayout.LayoutParams ptLp = (LinearLayout.LayoutParams) mHudMediaProgTrack.getLayoutParams();
+            ptLp.topMargin = dp(compact ? 6 : 12);
+            mHudMediaProgTrack.setLayoutParams(ptLp);
+        }
+        if (mHudMediaTimeRow != null) {
+            LinearLayout.LayoutParams trLp = (LinearLayout.LayoutParams) mHudMediaTimeRow.getLayoutParams();
+            trLp.topMargin = dp(compact ? 4 : 6);
+            mHudMediaTimeRow.setLayoutParams(trLp);
+        }
+        if (mHudMediaPos != null) mHudMediaPos.setTextSize(TypedValue.COMPLEX_UNIT_SP, compact ? 11f : 12f);
+        if (mHudMediaDur != null) mHudMediaDur.setTextSize(TypedValue.COMPLEX_UNIT_SP, compact ? 11f : 12f);
+        mHudMediaCard.requestLayout();
+    }
+
+    private void updateHudMediaCardVisibility() {
+        updateMapMediaLayout();
+    }
+
+    private void syncWindowFocusFlag() {
+        boolean hostOverlayShowing = (mSearchOverlay != null && mSearchOverlay.isShowing())
+                || (mNavSettingsView != null && mNavSettingsView.getVisibility() == View.VISIBLE);
+        boolean wantNotFocusable = !hostOverlayShowing;
+        if (wantNotFocusable == mHostNotFocusable) return;
+        mHostNotFocusable = wantNotFocusable;
+        if (wantNotFocusable) {
+            getWindow().addFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE);
+        } else {
+            getWindow().clearFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE);
+        }
+    }
+
+    private void updateMapMediaLayout() {
+        syncWindowFocusFlag();
+        int mode = effectiveMapMediaMode();
+        boolean hudVisible = mDrivingHud != null && mDrivingHud.getVisibility() == View.VISIBLE && isMapScreen();
+
+        boolean showSplitPanel = hudVisible && mode == HeadunitPrefs.MAP_MEDIA_MODE_SPLIT && !mMediaCardCollapsed;
+        boolean showSplitChip = hudVisible && mode == HeadunitPrefs.MAP_MEDIA_MODE_SPLIT && mMediaCardCollapsed;
+        int wantRightMargin = showSplitPanel ? dp(280) : 0;
+
+        if (mDisplayArea != null && mDisplayArea.getLayoutParams() instanceof FrameLayout.LayoutParams
+                && wantRightMargin != mCurrentDisplayRightMarginPx) {
+            mCurrentDisplayRightMarginPx = wantRightMargin;
+            FrameLayout.LayoutParams daLp = (FrameLayout.LayoutParams) mDisplayArea.getLayoutParams();
+            daLp.rightMargin = wantRightMargin;
+            mDisplayArea.setLayoutParams(daLp);
+        }
+        if (mSplitMediaPanel != null) {
+            if (mSplitMediaPanel.getLayoutParams() instanceof FrameLayout.LayoutParams) {
+                FrameLayout.LayoutParams spLp = (FrameLayout.LayoutParams) mSplitMediaPanel.getLayoutParams();
+                int wantBot = mShowBuiltInDock ? dp(48) : 0;
+                if (spLp.bottomMargin != wantBot) {
+                    spLp.bottomMargin = wantBot;
+                    mSplitMediaPanel.setLayoutParams(spLp);
+                }
+            }
+            mSplitMediaPanel.setVisibility(showSplitPanel ? View.VISIBLE : View.GONE);
+        }
+        if (mSplitReopenChip != null) {
+            mSplitReopenChip.setVisibility(showSplitChip ? View.VISIBLE : View.GONE);
+        }
+
+        if (mHudMediaCard != null && mHudMediaChip != null) {
+            if (mode == HeadunitPrefs.MAP_MEDIA_MODE_CARD) {
+                boolean tbtActive = mPreviewRouteTbt
+                        || (mHudTurn1Card != null && mHudTurn1Card.getVisibility() == View.VISIBLE)
+                        || (mHudTurn2Card != null && mHudTurn2Card.getVisibility() == View.VISIBLE);
+                applyHudMediaCardMode(tbtActive);
+                boolean showCard = !mMediaCardCollapsed;
+                mHudMediaCard.setVisibility(showCard ? View.VISIBLE : View.GONE);
+                mHudMediaChip.setVisibility(showCard ? View.GONE : View.VISIBLE);
+            } else {
+                mHudMediaCard.setVisibility(View.GONE);
+                mHudMediaChip.setVisibility(View.GONE);
+            }
+        }
+    }
+
+    private void syncHudMediaCard() {
+        if (mPreviewMediaCard) {
+            applyMediaViews("블루투스 오디오", "퇴사할게여 (Narr. 기안84)", "소연",
+                    null, true, "3:18", "3:31", 198f / 211f);
+            updateMapMediaLayout();
+            return;
+        }
+        String src = "블루투스 오디오";
+        if (mMediaBridge != null && mMediaBridge.isLocalSource()) {
+            String l = mMediaBridge.getActiveSourceLabel();
+            if (l != null && !l.trim().isEmpty()) src = l.trim();
+        }
+        String t = mCurTitle.isEmpty() ? "재생 중인 미디어 없음" : mCurTitle;
+        applyMediaViews(src, t, mCurArtist, mCurArt, mPlaying, null, null, -1f);
+        updateHudMediaProgress();
+        updateMapMediaLayout();
+    }
+
+    private void applyMediaViews(String src, String title, String artist, Bitmap art, boolean playing,
+                                 String posTxt, String durTxt, float ratio) {
+        boolean hasArt = art != null;
+        if (mHudMediaSource != null) mHudMediaSource.setText(src);
+        if (mHudMediaTitle != null) mHudMediaTitle.setText(title);
+        if (mHudMediaArtist != null) {
+            mHudMediaArtist.setText(artist);
+            mHudMediaArtist.setVisibility(artist.isEmpty() ? View.GONE : View.VISIBLE);
+        }
+        if (mHudMediaArt != null) {
+            if (hasArt) mHudMediaArt.setImageBitmap(art);
+            mHudMediaArt.setVisibility(hasArt ? View.VISIBLE : View.GONE);
+        }
+        if (mHudMediaPlaceholder != null) mHudMediaPlaceholder.setVisibility(hasArt ? View.GONE : View.VISIBLE);
+        if (mHudMediaPlayBtn != null) mHudMediaPlayBtn.setImageResource(playing ? R.drawable.ic_pause : R.drawable.ic_play);
+        if (posTxt != null && mHudMediaPos != null) mHudMediaPos.setText(posTxt);
+        if (durTxt != null && mHudMediaDur != null) mHudMediaDur.setText(durTxt);
+
+        if (mSplitMediaSource != null) mSplitMediaSource.setText(src);
+        if (mSplitMediaTitle != null) mSplitMediaTitle.setText(title);
+        if (mSplitMediaArtist != null) {
+            mSplitMediaArtist.setText(artist);
+            mSplitMediaArtist.setVisibility(artist.isEmpty() ? View.GONE : View.VISIBLE);
+        }
+        if (mSplitMediaArt != null) {
+            if (hasArt) mSplitMediaArt.setImageBitmap(art);
+            mSplitMediaArt.setVisibility(hasArt ? View.VISIBLE : View.GONE);
+        }
+        if (mSplitMediaPlaceholder != null) mSplitMediaPlaceholder.setVisibility(hasArt ? View.GONE : View.VISIBLE);
+        if (mSplitMediaPlayBtn != null) mSplitMediaPlayBtn.setImageResource(playing ? R.drawable.ic_pause : R.drawable.ic_play);
+        if (posTxt != null && mSplitMediaPos != null) mSplitMediaPos.setText(posTxt);
+        if (durTxt != null && mSplitMediaDur != null) mSplitMediaDur.setText(durTxt);
+
+        if (ratio >= 0f) {
+            setTrackRatio(mHudMediaProgTrack, mHudMediaProgFill, ratio);
+            setTrackRatio(mSplitMediaProgTrack, mSplitMediaProgFill, ratio);
+        }
+    }
+
+    private void updateHudMediaProgress() {
+        if (mPreviewMediaCard) return;
+        boolean cardVis = mHudMediaCard != null && mHudMediaCard.getVisibility() == View.VISIBLE;
+        boolean splitVis = mSplitMediaPanel != null && mSplitMediaPanel.getVisibility() == View.VISIBLE;
+        if (!cardVis && !splitVis) return;
+        long posMs = 0L;
+        if (mLastPlaybackState != null) {
+            posMs = mLastPlaybackState.getPosition();
+            if (mLastPlaybackState.getState() == PlaybackState.STATE_PLAYING) {
+                long dt = SystemClock.elapsedRealtime() - mLastPlaybackState.getLastPositionUpdateTime();
+                if (dt > 0) posMs += Math.round(dt * mLastPlaybackState.getPlaybackSpeed());
+            }
+        }
+        if (mCurDurationMs > 0L) posMs = Math.min(posMs, mCurDurationMs);
+        posMs = Math.max(0L, posMs);
+        String pt = formatMediaTime(posMs);
+        String dtStr = formatMediaTime(mCurDurationMs);
+        float ratio = mCurDurationMs > 0L ? Math.min(1f, Math.max(0f, (float) posMs / (float) mCurDurationMs)) : 0f;
+        if (mHudMediaPos != null) mHudMediaPos.setText(pt);
+        if (mHudMediaDur != null) mHudMediaDur.setText(dtStr);
+        if (mSplitMediaPos != null) mSplitMediaPos.setText(pt);
+        if (mSplitMediaDur != null) mSplitMediaDur.setText(dtStr);
+        setTrackRatio(mHudMediaProgTrack, mHudMediaProgFill, ratio);
+        setTrackRatio(mSplitMediaProgTrack, mSplitMediaProgFill, ratio);
+    }
+
+    private void setTrackRatio(FrameLayout track, View fill, float ratio) {
+        if (track == null || fill == null) return;
+        final float r = Math.max(0f, Math.min(1f, ratio));
+        int trackW = track.getWidth();
+        if (trackW <= 0) {
+            track.post(() -> setTrackRatio(track, fill, r));
+            return;
+        }
+        ViewGroup.LayoutParams lp = fill.getLayoutParams();
+        int targetW = Math.round(trackW * r);
+        if (lp.width != targetW) {
+            lp.width = targetW;
+            fill.setLayoutParams(lp);
+        }
+    }
+
+    private static String formatMediaTime(long ms) {
+        if (ms <= 0L) return "0:00";
+        long sec = ms / 1000L;
+        long h = sec / 3600L;
+        long m = (sec % 3600L) / 60L;
+        long s = sec % 60L;
+        if (h > 0) return String.format(Locale.US, "%d:%02d:%02d", h, m, s);
+        return String.format(Locale.US, "%d:%02d", m, s);
     }
 
     private FrameLayout buildPreviewHudOverlay() {
@@ -1991,6 +2980,7 @@ public class ExternalAppActivity extends Activity
         if (mDrivingHud != null) mDrivingHud.setVisibility(View.GONE);
         if (mPreviewHud != null) mPreviewHud.setVisibility(View.GONE);
         if (mRestoreHudChip != null) mRestoreHudChip.setVisibility(View.GONE);
+        updateMapMediaLayout();
     }
 
     private void applyHudVisualPrefs() {
@@ -2026,7 +3016,9 @@ public class ExternalAppActivity extends Activity
         }
         updateSafetyBadge(st);
         updateTurnCards(st);
+        if (mPreviewRouteTbt) applyPreviewRouteTbt();
         updateLaneCard(st);
+        updateHudMediaCardVisibility();
     }
 
     private void updateSafetyBadge(NavBridgeService.SafeDriveState st) {
@@ -2974,6 +3966,13 @@ public class ExternalAppActivity extends Activity
                 texts.requestLayout();
             }
         }
+        if (mCallDockTexts != null) {
+            int cw = dp(show ? 92 : 128);
+            if (mCallDockTexts.getLayoutParams().width != cw) {
+                mCallDockTexts.getLayoutParams().width = cw;
+                mCallDockTexts.requestLayout();
+            }
+        }
 
         if (!show) {
             applyDockVisualStyle(nearbyDock, nearbyDock);
@@ -3056,12 +4055,19 @@ public class ExternalAppActivity extends Activity
                 rp.setCornerRadii(new float[]{dp(10), dp(10), 0, 0, 0, 0, 0, 0});
                 mDockMiniGroup.setBackground(rp);
             }
+            if (mDockCallGroup != null) {
+                GradientDrawable cp = new GradientDrawable();
+                cp.setColor(darkSplit ? 0xFF0F171E : 0xEB222E3A);
+                cp.setCornerRadii(new float[]{dp(10), dp(10), 0, 0, 0, 0, 0, 0});
+                mDockCallGroup.setBackground(cp);
+            }
             if (mBridgeCenterBar != null) mBridgeCenterBar.setPadding(dp(10), 0, dp(10), dp(2));
         } else {
             mDockBar.setBackgroundColor(0xFF1A252F);
             if (mDockTopLine != null) mDockTopLine.setVisibility(View.VISIBLE);
             if (mDockLeftGroup != null) mDockLeftGroup.setBackground(null);
             if (mDockMiniGroup != null) mDockMiniGroup.setBackgroundColor(Color.TRANSPARENT);
+            if (mDockCallGroup != null) mDockCallGroup.setBackgroundColor(Color.TRANSPARENT);
             if (mBridgeCenterBar != null) mBridgeCenterBar.setPadding(dp(8), 0, dp(8), 0);
         }
     }
@@ -3306,6 +4312,7 @@ public class ExternalAppActivity extends Activity
             if (st.isRoutePreview) {
                 if (mDrivingHud != null) mDrivingHud.setVisibility(View.GONE);
                 if (mPreviewHud != null) mPreviewHud.setVisibility(View.VISIBLE);
+                updateMapMediaLayout();
                 updatePreviewHud(st);
                 if (mAutoStartUntilMs > 0L) {
                     if (SystemClock.uptimeMillis() <= mAutoStartUntilMs) {
@@ -3322,12 +4329,14 @@ public class ExternalAppActivity extends Activity
                 if (mPreviewHud != null) mPreviewHud.setVisibility(View.GONE);
                 if (mDrivingHud != null) mDrivingHud.setVisibility(View.VISIBLE);
                 updateDrivingHud(st);
+                updateMapMediaLayout();
             }
             return;
         }
 
         if (mDrivingHud != null) mDrivingHud.setVisibility(View.GONE);
         if (mPreviewHud != null) mPreviewHud.setVisibility(View.GONE);
+        updateMapMediaLayout();
         if (mRestoreHudChip != null) {
             mRestoreHudChip.setVisibility(hudCapable && HeadunitPrefs.NAVER_MAP_PKG.equals(mPkg)
                     && (st == null || !st.drawerOpen) && mTempRevealOverlay
@@ -3390,27 +4399,153 @@ public class ExternalAppActivity extends Activity
     @Override
     public void onConnectionChanged(boolean connected, String status) {}
 
+    private void markPendingTrackDir(int dir) {
+        mPendingTrackDir = dir < 0 ? -1 : 1;
+        mPendingTrackDirAtMs = SystemClock.elapsedRealtime();
+    }
+
+    private int consumeTrackDir() {
+        int d = 1;
+        if (mPendingTrackDir != 0 && (SystemClock.elapsedRealtime() - mPendingTrackDirAtMs) <= 3000L) {
+            d = mPendingTrackDir;
+        }
+        mPendingTrackDir = 0;
+        return d;
+    }
+
     @Override
     public void onMetadataChanged(String title, String artist, String album, long durationMs, Bitmap art, String artStatus) {
         mCurTitle = title != null ? title : "";
         mCurArtist = artist != null ? artist : "";
+        mCurDurationMs = Math.max(0L, durationMs);
         mCurArt = art;
-        if (mTitleView != null) mTitleView.setText(mCurTitle);
-        if (mArtistView != null) {
-            mArtistView.setText(mCurArtist);
-            mArtistView.setVisibility(mCurArtist.isEmpty() ? View.GONE : View.VISIBLE);
-        }
-        if (mArtView != null) {
-            if (art != null) mArtView.setImageBitmap(art);
-            else mArtView.setImageResource(R.drawable.ic_launcher);
+
+        String newKey = mCurTitle.trim() + "\n" + mCurArtist.trim();
+        boolean trackChanged = !mLastMediaTrackKey.isEmpty() && !newKey.equals(mLastMediaTrackKey);
+        boolean artNewlyArrived = !trackChanged && art != null && art != mLastAppliedMediaArt;
+        mLastMediaTrackKey = newKey;
+        mLastAppliedMediaArt = art;
+
+        Runnable applyAll = () -> {
+            if (mTitleView != null) mTitleView.setText(mCurTitle);
+            if (mArtistView != null) {
+                mArtistView.setText(mCurArtist);
+                mArtistView.setVisibility(mCurArtist.isEmpty() ? View.GONE : View.VISIBLE);
+            }
+            if (mArtView != null) {
+                if (art != null) mArtView.setImageBitmap(art);
+                else mArtView.setImageResource(R.drawable.ic_launcher);
+            }
+            syncHudMediaCard();
+        };
+
+        if (trackChanged && !mPreviewMediaCard) {
+            int dir = consumeTrackDir();
+            // Animate bottom-dock mini-player alongside card/split panel
+            Runnable applyDock = () -> {
+                if (mTitleView != null) mTitleView.setText(mCurTitle);
+                if (mArtistView != null) {
+                    mArtistView.setText(mCurArtist);
+                    mArtistView.setVisibility(mCurArtist.isEmpty() ? View.GONE : View.VISIBLE);
+                }
+                if (mArtView != null) {
+                    if (art != null) mArtView.setImageBitmap(art);
+                    else mArtView.setImageResource(R.drawable.ic_launcher);
+                }
+            };
+            TrackAnim.slideSwapDock(dir, applyDock, mArtView, mTitleView, mArtistView);
+            if (mHudMediaCard != null && mHudMediaCard.getVisibility() == View.VISIBLE) {
+                TrackAnim.slideSwap(dir, this::syncHudMediaCard, mHudMediaArtWrap, mHudMediaTitle, mHudMediaArtist);
+            } else if (mSplitMediaPanel != null && mSplitMediaPanel.getVisibility() == View.VISIBLE) {
+                TrackAnim.slideSwap(dir, this::syncHudMediaCard, mSplitMediaArtWrap, mSplitMediaTitle, mSplitMediaArtist);
+            } else {
+                syncHudMediaCard();
+            }
+        } else {
+            applyAll.run();
+            if (artNewlyArrived && !mPreviewMediaCard) {
+                TrackAnim.fadeInArt(mArtView);
+                TrackAnim.fadeInArt(mHudMediaArt);
+                TrackAnim.fadeInArt(mSplitMediaArt);
+            }
         }
     }
 
     @Override
     public void onPlaybackStateChanged(PlaybackState state) {
+        mLastPlaybackState = state;
         mPlaying = state != null && state.getState() == PlaybackState.STATE_PLAYING;
         if (mPlayBtn != null) {
             mPlayBtn.setImageResource(mPlaying ? R.drawable.ic_pause : R.drawable.ic_play);
         }
+        syncHudMediaCard();
+    }
+
+    // CallStateHub.Listener — shows call status in map bottom-right dock slot instead of media info
+    @Override
+    public void onCallsChanged(Call primaryCall, int state) {
+        if (!isMapScreen() || !mShowBuiltInDock) {
+            if (!mPreviewCallDock) updateDockCallVisibility(false);
+            return;
+        }
+        if (mPreviewCallDock) return;
+        if (primaryCall == null || state == Call.STATE_DISCONNECTED) {
+            if (mDockCallGroup != null && mDockCallGroup.getVisibility() == View.VISIBLE && !mCallDockEndedGrace) {
+                mCallDockEndedGrace = true;
+                if (mCallDockTimer != null) {
+                    mCallDockTimer.setText("통화 종료됨");
+                    mCallDockTimer.setTextColor(0xFF9FB0C0);
+                }
+                if (mCallDockStatusIcon != null) mCallDockStatusIcon.setColorFilter(0xFF8C97A4);
+                mMain.removeCallbacks(mHideCallDockAfterEnd);
+                mMain.postDelayed(mHideCallDockAfterEnd, 900L);
+            } else if (!mCallDockEndedGrace) {
+                updateDockCallVisibility(false);
+            }
+            return;
+        }
+        if (state == Call.STATE_RINGING) {
+            mCallDockEndedGrace = false;
+            mMain.removeCallbacks(mHideCallDockAfterEnd);
+            updateDockCallVisibility(false);
+            return;
+        }
+        mCallDockEndedGrace = false;
+        mMain.removeCallbacks(mHideCallDockAfterEnd);
+        String rawNum = CallStateHub.callNumber(primaryCall);
+        String name = CallStateHub.callerName(this, primaryCall);
+        String formatted = CallStateHub.formatPhoneNumber(rawNum);
+        String primary = !name.isEmpty() ? name : (!formatted.isEmpty() ? formatted : "발신번호 표시제한");
+        if (primary.equals(rawNum) && !formatted.isEmpty()) primary = formatted;
+        if (mCallDockName != null) mCallDockName.setText(primary);
+        updateDockCallVisibility(true);
+        updateCallDockTimer();
+
+        final Context appCtx = getApplicationContext();
+        new Thread(() -> {
+            CallStateHub.ContactInfo ci = CallStateHub.lookupContact(appCtx, rawNum);
+            String photoUri = ci != null ? ci.photoUri : "";
+            if (photoUri.equals(mCallDockPhotoUri)) return;
+            Bitmap bmp = null;
+            if (!photoUri.isEmpty()) {
+                try (InputStream is = appCtx.getContentResolver().openInputStream(Uri.parse(photoUri))) {
+                    if (is != null) bmp = BitmapFactory.decodeStream(is);
+                } catch (Throwable ignored) {}
+            }
+            final Bitmap finalBmp = bmp;
+            final String finalUri = photoUri;
+            mMain.post(() -> {
+                mCallDockPhotoUri = finalUri;
+                if (mCallDockAvatar == null) return;
+                if (finalBmp != null) mCallDockAvatar.setImageBitmap(finalBmp);
+                else mCallDockAvatar.setImageResource(R.drawable.ic_ccnc_call_avatar);
+            });
+        }).start();
+    }
+
+    @Override
+    public void onAudioStateChanged(CallAudioState audioState) {
+        if (mPreviewCallDock || audioState == null) return;
+        updateCallDockMuteUi(audioState.isMuted());
     }
 }

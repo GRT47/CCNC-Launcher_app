@@ -40,7 +40,7 @@ import java.util.regex.Pattern;
 public final class AppUpdater {
     private static final String TAG = "BtHeadunitUpdater";
     public static final String DEFAULT_REPO = "GRT47/CCNC-Launcher_app";
-    public static final long AUTO_CHECK_INTERVAL_MS = 6L * 60L * 60L * 1000L; // 6 hours
+    public static final long AUTO_CHECK_INTERVAL_MS = 30L * 60L * 1000L; // 30 minutes
     private static final long MAX_APK_BYTES = 120L * 1024L * 1024L;
     private static final Pattern VERSION_CODE_PAT = Pattern.compile(
             "(?i)versionCode\\s*[:=]\\s*(\\d+)");

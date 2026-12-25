@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Solid ccNC backspace tag with cutout X (tinted muted gray when empty, bright when digits entered) -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="M21,6H9.2c-0.5,0 -0.95,0.24 -1.26,0.62L3.5,12l4.44,5.38c0.31,0.38 0.76,0.62 1.26,0.62H21c0.83,0 1.5,-0.67 1.5,-1.5v-9C22.5,6.67 21.83,6 21,6zM18.0,10.0L16.9,8.9L15.0,10.8L13.1,8.9L12.0,10.0L13.9,11.9L12.0,13.9L13.1,15.0L15.0,13.1L16.9,15.0L18.0,13.9L16.1,11.9z" />
+</vector>

@@ -18,12 +18,18 @@ public class HeadunitInCallService extends InCallService {
         @Override
         public void onStateChanged(Call call, int state) {
             Log.i(TAG, "Call state changed: " + CallStateHub.stateLabel(state));
-            CallStateHub.setPrimaryCall(pickPrimaryCall());
+            Call primary = pickPrimaryCall();
+            CallStateHub.setPrimaryCall(primary);
+            int pState = primary != null ? primary.getDetails().getState() : Call.STATE_DISCONNECTED;
+            ActiveCallOverlay.sync(HeadunitInCallService.this, primary, pState);
         }
 
         @Override
         public void onDetailsChanged(Call call, Call.Details details) {
             CallStateHub.onCallUpdated();
+            Call primary = pickPrimaryCall();
+            int pState = primary != null ? primary.getDetails().getState() : Call.STATE_DISCONNECTED;
+            ActiveCallOverlay.sync(HeadunitInCallService.this, primary, pState);
         }
     };
 
@@ -36,6 +42,7 @@ public class HeadunitInCallService extends InCallService {
 
     @Override
     public void onDestroy() {
+        ActiveCallOverlay.forceHide();
         CallStateHub.detachService(this);
         super.onDestroy();
         Log.i(TAG, "HeadunitInCallService destroyed");
@@ -46,13 +53,21 @@ public class HeadunitInCallService extends InCallService {
         super.onCallAdded(call);
         Log.i(TAG, "Call added: " + CallStateHub.callerLabel(call));
         call.registerCallback(mCallCallback);
-        CallStateHub.setPrimaryCall(pickPrimaryCall());
+        Call primary = pickPrimaryCall();
+        CallStateHub.setPrimaryCall(primary);
 
-        Intent ui = new Intent(this, InCallActivity.class);
-        ui.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
-                | Intent.FLAG_ACTIVITY_SINGLE_TOP
-                | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
-        startActivity(ui);
+        int st = primary != null ? primary.getDetails().getState() : Call.STATE_DISCONNECTED;
+        if (st == Call.STATE_RINGING) {
+            ActiveCallOverlay.sync(this, primary, st);
+            Intent ui = new Intent(this, InCallActivity.class);
+            ui.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
+                    | Intent.FLAG_ACTIVITY_SINGLE_TOP
+                    | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
+            startActivity(ui);
+        } else {
+            // Non-ringing call (e.g. answered on steering wheel or outgoing): show floating overlay pill
+            ActiveCallOverlay.sync(this, primary, st);
+        }
     }
 
     @Override
@@ -60,7 +75,10 @@ public class HeadunitInCallService extends InCallService {
         call.unregisterCallback(mCallCallback);
         super.onCallRemoved(call);
         Log.i(TAG, "Call removed");
-        CallStateHub.setPrimaryCall(pickPrimaryCall());
+        Call primary = pickPrimaryCall();
+        CallStateHub.setPrimaryCall(primary);
+        int pState = primary != null ? primary.getDetails().getState() : Call.STATE_DISCONNECTED;
+        ActiveCallOverlay.sync(this, primary, pState);
     }
 
     @Override
@@ -68,6 +86,7 @@ public class HeadunitInCallService extends InCallService {
     public void onCallAudioStateChanged(CallAudioState audioState) {
         super.onCallAudioStateChanged(audioState);
         CallStateHub.setAudioState(audioState);
+        ActiveCallOverlay.syncAudio(audioState);
     }
 
     private Call pickPrimaryCall() {

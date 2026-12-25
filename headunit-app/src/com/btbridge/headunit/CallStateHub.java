@@ -154,6 +154,49 @@ public final class CallStateHub {
         if (c != null) c.answer(VideoProfile.STATE_AUDIO_ONLY);
     }
 
+    @SuppressWarnings("deprecation")
+    public static void answerWithPrivacy(boolean privacyToPhone) {
+        Call c = sPrimaryCall;
+        if (c != null) {
+            c.answer(VideoProfile.STATE_AUDIO_ONLY);
+            if (privacyToPhone) {
+                MAIN.postDelayed(() -> {
+                    HeadunitInCallService svc = sService;
+                    if (svc != null) {
+                        try { svc.setAudioRoute(CallAudioState.ROUTE_EARPIECE); } catch (Throwable ignored) {}
+                    }
+                }, 450L);
+            }
+        }
+    }
+
+    public static void rejectWithMessage(String msg) {
+        Call c = sPrimaryCall;
+        if (c == null) return;
+        c.reject(msg != null && !msg.isEmpty(), msg);
+    }
+
+    public static String formatPhoneNumber(String raw) {
+        if (raw == null) return "";
+        String d = raw.replaceAll("[^0-9]", "");
+        if (d.length() == 11 && d.startsWith("01")) {
+            return d.substring(0, 3) + "-" + d.substring(3, 7) + "-" + d.substring(7);
+        }
+        if (d.length() == 10 && d.startsWith("02")) {
+            return d.substring(0, 2) + "-" + d.substring(2, 6) + "-" + d.substring(6);
+        }
+        if (d.length() == 9 && d.startsWith("02")) {
+            return d.substring(0, 2) + "-" + d.substring(2, 5) + "-" + d.substring(5);
+        }
+        if (d.length() == 10 && d.startsWith("0")) {
+            return d.substring(0, 3) + "-" + d.substring(3, 6) + "-" + d.substring(6);
+        }
+        if (d.length() == 8) {
+            return d.substring(0, 4) + "-" + d.substring(4);
+        }
+        return raw;
+    }
+
     public static void rejectOrDisconnect() {
         Call c = sPrimaryCall;
         if (c == null) return;

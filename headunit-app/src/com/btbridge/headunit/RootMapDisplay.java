@@ -67,6 +67,7 @@ public final class RootMapDisplay {
     public static final int EVT_EXT_EMPTY = 109;
 
     private static Object sIDm;
+    private static Object sIwm;
     private static Object sAtm;
     private static Object sInputMgr;
     private static Method sInjectInput;
@@ -141,6 +142,14 @@ public final class RootMapDisplay {
             IBinder dmBinder = (IBinder) getService.invoke(null, "display");
             sIDm = Class.forName("android.hardware.display.IDisplayManager$Stub")
                     .getMethod("asInterface", IBinder.class).invoke(null, dmBinder);
+
+            try {
+                IBinder wmBinder = (IBinder) getService.invoke(null, "window");
+                sIwm = Class.forName("android.view.IWindowManager$Stub")
+                        .getMethod("asInterface", IBinder.class).invoke(null, wmBinder);
+            } catch (Throwable t) {
+                System.out.println("WARN:window service unavailable: " + t.getMessage());
+            }
 
             try {
                 IBinder inBinder = (IBinder) getService.invoke(null, "input");
@@ -438,6 +447,7 @@ public final class RootMapDisplay {
                 sExtW = w;
                 sExtH = h;
                 sExtDpi = dpi;
+                enableLocalImeOnDisplay(sExtDisplayId);
                 System.out.println("OK:extDisplayId=" + sExtDisplayId + " (" + w + "x" + h + "@" + dpi + ")");
                 sendHost(EVT_EXT_READY, sExtDisplayId, w + "x" + h + "@" + dpi);
             } else {
@@ -455,6 +465,32 @@ public final class RootMapDisplay {
             Throwable root = t.getCause() != null ? t.getCause() : t;
             sendHost(EVT_EXT_ERROR, 0, root.getClass().getSimpleName() + ": " + root.getMessage());
             return false;
+        }
+    }
+
+    private static void enableLocalImeOnDisplay(int displayId) {
+        if (sIwm == null || displayId <= 0) return;
+        try {
+            // WindowManager.DISPLAY_IME_POLICY_LOCAL = 0 (shows Gboard inside this VirtualDisplay)
+            Method m = sIwm.getClass().getMethod("setDisplayImePolicy", int.class, int.class);
+            m.invoke(sIwm, displayId, 0);
+            int cur = -1;
+            try {
+                Method g = sIwm.getClass().getMethod("getDisplayImePolicy", int.class);
+                cur = (Integer) g.invoke(sIwm, displayId);
+            } catch (Throwable ignored) {}
+            System.out.println("OK:extImePolicy=" + cur + " displayId=" + displayId);
+        } catch (Throwable t) {
+            Throwable root = t.getCause() != null ? t.getCause() : t;
+            System.out.println("WARN:setDisplayImePolicy failed (" + root.getClass().getSimpleName() + ": " + root.getMessage() + ")");
+            try {
+                Method m2 = sIwm.getClass().getMethod("setShouldShowIme", int.class, boolean.class);
+                m2.invoke(sIwm, displayId, true);
+                System.out.println("OK:setShouldShowIme=true displayId=" + displayId);
+            } catch (Throwable t2) {
+                Throwable r2 = t2.getCause() != null ? t2.getCause() : t2;
+                System.out.println("WARN:setShouldShowIme failed (" + r2.getClass().getSimpleName() + ": " + r2.getMessage() + ")");
+            }
         }
     }
 

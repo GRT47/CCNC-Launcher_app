@@ -37,6 +37,15 @@ public final class HeadunitPrefs {
     public static final int HOME_MAP_MODE_FULL = 0;
     public static final int HOME_MAP_MODE_CROP = 1;
     public static final int HOME_MAP_MODE_XPOSED = 2;
+    public static final String KEY_MAP_MEDIA_MODE = "ccnc_map_media_mode";
+    public static final int MAP_MEDIA_MODE_OFF = 0;
+    public static final int MAP_MEDIA_MODE_CARD = 1;
+    public static final int MAP_MEDIA_MODE_SPLIT = 2;
+    public static final String KEY_TRACK_ANIM_STYLE = "ccnc_track_anim_style";
+    public static final int TRACK_ANIM_OFF = 0;
+    public static final int TRACK_ANIM_FLIP3D = 1;
+    public static final int TRACK_ANIM_CAROUSEL = 2;
+    public static final int TRACK_ANIM_DECK = 3;
     public static final String KEY_XPOSED_HOOK_SEEN_MS = "ccnc_xposed_hook_seen_ms";
     public static final String KEY_FULL_CCNC_HUD = "ccnc_full_ccnc_hud";
     public static final String KEY_DEST_RECEIVER_ENABLED = "ccnc_dest_receiver_enabled";
@@ -197,6 +206,30 @@ public final class HeadunitPrefs {
     public static void setHomeMapCleanMode(Context ctx, int mode) {
         int clamped = Math.max(HOME_MAP_MODE_FULL, Math.min(HOME_MAP_MODE_XPOSED, mode));
         prefs(ctx).edit().putInt(KEY_HOME_MAP_CLEAN_MODE, clamped).apply();
+    }
+
+    /** 0 = hidden, 1 = floating right card (default), 2 = true ccNC right split-screen panel. */
+    public static int getMapMediaMode(Context ctx) {
+        int v = prefs(ctx).getInt(KEY_MAP_MEDIA_MODE, MAP_MEDIA_MODE_CARD);
+        if (v < MAP_MEDIA_MODE_OFF || v > MAP_MEDIA_MODE_SPLIT) return MAP_MEDIA_MODE_CARD;
+        return v;
+    }
+
+    public static void setMapMediaMode(Context ctx, int mode) {
+        int clamped = Math.max(MAP_MEDIA_MODE_OFF, Math.min(MAP_MEDIA_MODE_SPLIT, mode));
+        prefs(ctx).edit().putInt(KEY_MAP_MEDIA_MODE, clamped).apply();
+    }
+
+    /** 0 = off, 1 = 3D flip (default), 2 = wide swipe carousel, 3 = card deck spring fling. */
+    public static int getTrackAnimStyle(Context ctx) {
+        int v = prefs(ctx).getInt(KEY_TRACK_ANIM_STYLE, TRACK_ANIM_FLIP3D);
+        if (v < TRACK_ANIM_OFF || v > TRACK_ANIM_DECK) return TRACK_ANIM_FLIP3D;
+        return v;
+    }
+
+    public static void setTrackAnimStyle(Context ctx, int style) {
+        int clamped = Math.max(TRACK_ANIM_OFF, Math.min(TRACK_ANIM_DECK, style));
+        prefs(ctx).edit().putInt(KEY_TRACK_ANIM_STYLE, clamped).apply();
     }
 
     public static void markXposedHookActive(Context ctx) {
