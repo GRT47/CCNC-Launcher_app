@@ -64,6 +64,7 @@ public final class RootMapDisplay {
     public static final int EVT_EXT_APP_SHOWN = 106;
     public static final int EVT_EXT_ERROR = 107;
     public static final int EVT_DAEMON_READY = 108;
+    public static final int EVT_EXT_EMPTY = 109;
 
     private static Object sIDm;
     private static Object sAtm;
@@ -81,6 +82,37 @@ public final class RootMapDisplay {
     private static int sExtW = 0;
     private static int sExtH = 0;
     private static int sExtDpi = 0;
+    private static boolean sExtExpectTask = false;
+    private static boolean sExtTaskSeen = false;
+    private static int sExtEmptyHits = 0;
+    private static long sExtOpenedAtMs = 0L;
+
+    private static final Runnable sExtWatchRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (sStopping || !sExtExpectTask || sExtDisplayId <= 0 || sMainHandler == null) return;
+            if (hasVisibleTaskOnExt()) {
+                sExtTaskSeen = true;
+                sExtEmptyHits = 0;
+                sMainHandler.postDelayed(this, 500L);
+            } else if (sExtTaskSeen) {
+                sExtEmptyHits++;
+                if (sExtEmptyHits >= 2) {
+                    sExtExpectTask = false;
+                    sExtTaskSeen = false;
+                    sExtEmptyHits = 0;
+                    System.out.println("EVT:extEmpty displayId=" + sExtDisplayId);
+                    sendHost(EVT_EXT_EMPTY, sExtDisplayId, "");
+                } else {
+                    sMainHandler.postDelayed(this, 220L);
+                }
+            } else if (SystemClock.uptimeMillis() - sExtOpenedAtMs < 6000L) {
+                sMainHandler.postDelayed(this, 450L);
+            } else {
+                sExtExpectTask = false;
+            }
+        }
+    };
 
     private static Messenger sHost;
     private static Handler sMainHandler;
@@ -183,7 +215,7 @@ public final class RootMapDisplay {
                     : reply.getParcelable("surface");
             int w = reply.getInt("width", 0);
             int h = reply.getInt("height", 0);
-            int dpi = Math.max(160, reply.getInt("dpi", 240));
+            int dpi = Math.max(120, reply.getInt("dpi", 240));
             boolean launchCard = reply.getBoolean("launchCard", false);
 
             if (launchCard && surface != null && surface.isValid() && w >= 200 && h >= 150) {
@@ -214,7 +246,7 @@ public final class RootMapDisplay {
                             : b.getParcelable("surface");
                     int w = b.getInt("width", 0);
                     int h = b.getInt("height", 0);
-                    int dpi = Math.max(160, b.getInt("dpi", 240));
+                    int dpi = Math.max(120, b.getInt("dpi", 240));
                     boolean launch = b.getBoolean("launch", false);
                     if (sDisplayId <= 0) {
                         if (s != null && s.isValid() && w >= 200 && h >= 150) {
@@ -251,7 +283,7 @@ public final class RootMapDisplay {
                             : b.getParcelable("surface");
                     int w = b.getInt("width", 0);
                     int h = b.getInt("height", 0);
-                    int dpi = Math.max(160, b.getInt("dpi", 450));
+                    int dpi = Math.max(120, b.getInt("dpi", 450));
                     if (sExtDisplayId <= 0) {
                         if (s != null && s.isValid() && w >= 200 && h >= 150) {
                             ensureExtDisplay(s, w, h, dpi);
@@ -275,7 +307,7 @@ public final class RootMapDisplay {
                             : b.getParcelable("surface");
                     int w = b.getInt("width", 0);
                     int h = b.getInt("height", 0);
-                    int dpi = Math.max(160, b.getInt("dpi", 450));
+                    int dpi = Math.max(120, b.getInt("dpi", 450));
                     String pkg = b.getString("pkg", "");
                     String act = b.getString("activity", "");
                     String uri = b.getString("uri", "");
@@ -291,6 +323,7 @@ public final class RootMapDisplay {
                     if (pkg != null && !pkg.isEmpty()) {
                         showAppOnDisplay(sExtDisplayId, pkg, act, uri, forceUri);
                         sendHost(EVT_EXT_APP_SHOWN, sExtDisplayId, pkg);
+                        startExtWatch();
                     }
                     return true;
                 }
@@ -315,6 +348,10 @@ public final class RootMapDisplay {
                 case MSG_INJECT_BACK: {
                     if (sExtDisplayId > 0) {
                         injectKeyOnExt(KeyEvent.KEYCODE_BACK);
+                        if (sExtExpectTask && sMainHandler != null) {
+                            sMainHandler.removeCallbacks(sExtWatchRunnable);
+                            sMainHandler.postDelayed(sExtWatchRunnable, 260L);
+                        }
                     }
                     return true;
                 }
@@ -326,6 +363,7 @@ public final class RootMapDisplay {
                     return true;
                 }
                 case MSG_CLOSE_EXT: {
+                    stopExtWatch();
                     boolean moveNavBack = (msg.arg1 == 1);
                     boolean forceSafe = (msg.arg2 == 1);
                     if (moveNavBack && sDisplayId > 0 && sExtDisplayId > 0) {
@@ -476,7 +514,7 @@ public final class RootMapDisplay {
         if (w >= 200 && h >= 150) {
             Method resize = sIDm.getClass().getMethod("resizeVirtualDisplay",
                     iVdCbCls, int.class, int.class, int.class);
-            resize.invoke(sIDm, cb, w, h, Math.max(160, dpi));
+            resize.invoke(sIDm, cb, w, h, Math.max(120, dpi));
         }
         Method setSurf = sIDm.getClass().getMethod("setVirtualDisplaySurface",
                 iVdCbCls, Surface.class);
@@ -647,9 +685,58 @@ public final class RootMapDisplay {
         } catch (Throwable ignored) {}
     }
 
+    private static void startExtWatch() {
+        if (sMainHandler == null) return;
+        sExtExpectTask = true;
+        sExtTaskSeen = false;
+        sExtEmptyHits = 0;
+        sExtOpenedAtMs = SystemClock.uptimeMillis();
+        sMainHandler.removeCallbacks(sExtWatchRunnable);
+        sMainHandler.postDelayed(sExtWatchRunnable, 450L);
+    }
+
+    private static void stopExtWatch() {
+        sExtExpectTask = false;
+        sExtTaskSeen = false;
+        sExtEmptyHits = 0;
+        if (sMainHandler != null) sMainHandler.removeCallbacks(sExtWatchRunnable);
+    }
+
+    private static boolean hasVisibleTaskOnExt() {
+        if (sAtm == null || sExtDisplayId <= 0) return true;
+        try {
+            Method getAll = sAtm.getClass().getMethod("getAllRootTaskInfos");
+            List<?> list = (List<?>) getAll.invoke(sAtm);
+            if (list == null) return false;
+            for (Object info : list) {
+                if (info == null) continue;
+                int dispId = (Integer) getField(info, "displayId");
+                if (dispId != sExtDisplayId) continue;
+                ComponentName top = (ComponentName) getField(info, "topActivity");
+                ComponentName base = (ComponentName) getField(info, "baseActivity");
+                if (top == null && base == null) continue;
+                Object vis = null;
+                try {
+                    vis = getField(info, "visible");
+                } catch (NoSuchFieldException ignored) {
+                    try {
+                        vis = getField(info, "isVisible");
+                    } catch (NoSuchFieldException ignored2) {}
+                }
+                if (vis instanceof Boolean && !((Boolean) vis)) continue;
+                return true;
+            }
+            return false;
+        } catch (Throwable t) {
+            System.out.println("WARN:hasVisibleTaskOnExt " + t.getMessage());
+            return true;
+        }
+    }
+
     private static void shutdown() {
         if (sStopping) return;
         sStopping = true;
+        stopExtWatch();
         releaseDisplayCallback(sVdCallback);
         releaseDisplayCallback(sExtVdCallback);
         sVdCallback = null;

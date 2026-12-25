@@ -183,7 +183,7 @@ public class OverlayDockService extends Service implements MediaBridge.Listener 
         nav.addView(home, new LinearLayout.LayoutParams(dp(d, 76), ViewGroup.LayoutParams.MATCH_PARENT));
 
         ImageButton menu = makeBareBtn(uiCtx, d, R.drawable.ic_ccnc_menu, 25, 12);
-        menu.setOnClickListener(v -> {
+        NavBridgeService.attachMenuLongPress(menu, () -> {
             TouchBeep.play(this);
             launchHeadunit("devices");
         });

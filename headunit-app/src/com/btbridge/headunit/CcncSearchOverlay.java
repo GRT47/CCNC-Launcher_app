@@ -2,6 +2,9 @@ package com.btbridge.headunit;
 
 import android.content.Context;
 import android.graphics.Color;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.Path;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.location.Address;
@@ -9,7 +12,10 @@ import android.location.Geocoder;
 import android.location.Location;
 import android.os.Handler;
 import android.os.Looper;
+import android.text.SpannableString;
+import android.text.Spanned;
 import android.text.TextUtils;
+import android.text.style.ForegroundColorSpan;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
@@ -24,9 +30,11 @@ import android.widget.Toast;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.Date;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -134,6 +142,10 @@ public class CcncSearchOverlay extends FrameLayout {
     // Nearby grid views
     private View mNearbyRoot;
     private TextView mNearbyAnchorView;
+    private TextView mNearbyClockTime;
+    private TextView mNearbyClockAmPm;
+    private final SimpleDateFormat mTimeFmt = new SimpleDateFormat("h:mm", Locale.US);
+    private final SimpleDateFormat mAmPmFmt = new SimpleDateFormat("a", Locale.US);
 
     // Results panel views
     private View mResultsRoot;
@@ -141,6 +153,8 @@ public class CcncSearchOverlay extends FrameLayout {
     private TextView mResFuelChip;
     private View mResFilterBtn;
     private TextView mResSortBtn;
+    private View mResSortDot1;
+    private View mResSortDot2;
     private LinearLayout mGasTabsRow;
     private final TextView[] mGasTabViews = new TextView[3];
     private final View[] mGasTabInds = new View[3];
@@ -150,7 +164,11 @@ public class CcncSearchOverlay extends FrameLayout {
     // Recent / Saved list views
     private View mSavedRoot;
     private TextView mSavedTitleView;
+    private TextView mSavedSortPill;
+    private LinearLayout mSavedTabsRow;
     private LinearLayout mSavedListBox;
+    private boolean mSavedIsRecent = true;
+    private int mSavedTabIdx = 1;
 
     public CcncSearchOverlay(Context ctx, Host host) {
         super(ctx);
@@ -193,10 +211,17 @@ public class CcncSearchOverlay extends FrameLayout {
         showMode(MODE_INPUT);
     }
 
+    public void updateClock() {
+        Date now = new Date();
+        if (mNearbyClockTime != null) mNearbyClockTime.setText(mTimeFmt.format(now));
+        if (mNearbyClockAmPm != null) mNearbyClockAmPm.setText(mAmPmFmt.format(now));
+    }
+
     public void openNearbyGrid(String anchorName, double anchorLat, double anchorLng) {
         mAnchorName = anchorName != null ? anchorName.trim() : "";
         mAnchorLat = anchorLat;
         mAnchorLng = anchorLng;
+        updateClock();
         if (mNearbyAnchorView != null) {
             if (!mAnchorName.isEmpty()) {
                 mNearbyAnchorView.setText("선택지 주변 검색 · " + mAnchorName);
@@ -376,7 +401,7 @@ public class CcncSearchOverlay extends FrameLayout {
     private View buildInputView() {
         LinearLayout root = new LinearLayout(mCtx);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(0xEE182028);
+        root.setBackgroundColor(0xF711171F);
 
         // Top search bar
         LinearLayout top = new LinearLayout(mCtx);
@@ -483,16 +508,19 @@ public class CcncSearchOverlay extends FrameLayout {
         });
         mid.addView(mKeyboard, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.67f));
 
+        FrameLayout guideWrap = new FrameLayout(mCtx);
         ScrollView guideScroll = new ScrollView(mCtx);
-        guideScroll.setBackground(roundBox(0xF0151C24, dp(6), 0x22FFFFFF));
+        guideScroll.setBackground(roundBox(0xFF141B23, dp(6), 0x1AFFFFFF));
         mGuideBody = new LinearLayout(mCtx);
         mGuideBody.setOrientation(LinearLayout.VERTICAL);
-        mGuideBody.setPadding(dp(16), dp(16), dp(16), dp(16));
+        mGuideBody.setPadding(dp(18), dp(18), dp(18), dp(14));
         guideScroll.addView(mGuideBody);
+        guideWrap.addView(guideScroll, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP));
 
         LinearLayout.LayoutParams gsLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0.33f);
         gsLp.leftMargin = dp(12);
-        mid.addView(guideScroll, gsLp);
+        mid.addView(guideWrap, gsLp);
         root.addView(mid, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
         // Bottom strip: [<]  최근 목적지 | 주변 검색 | 등록 지점
@@ -602,42 +630,67 @@ public class CcncSearchOverlay extends FrameLayout {
     private View buildNearbyView() {
         LinearLayout root = new LinearLayout(mCtx);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(0xF50A0F15);
-        root.setPadding(dp(16), dp(12), dp(16), dp(12));
+        root.setBackgroundColor(0xFF000000);
+        root.setPadding(dp(24), dp(8), dp(24), dp(62));
 
-        LinearLayout hdr = new LinearLayout(mCtx);
-        hdr.setOrientation(LinearLayout.HORIZONTAL);
-        hdr.setGravity(Gravity.CENTER_VERTICAL);
+        // Top band matches Hyundai ccNC official D-map_search_category.png:
+        // No title header on default nearby search; only right-aligned clock (and optional anchor chip).
+        FrameLayout hdr = new FrameLayout(mCtx);
         mNearbyAnchorView = new TextView(mCtx);
-        mNearbyAnchorView.setTextColor(0xFF40A4BC);
-        mNearbyAnchorView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+        mNearbyAnchorView.setTextColor(0xFF32AFDC);
+        mNearbyAnchorView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
         mNearbyAnchorView.setTypeface(mMedTf);
         mNearbyAnchorView.setVisibility(GONE);
-        hdr.addView(mNearbyAnchorView, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        LinearLayout.LayoutParams hLp = matchWrap();
+        hdr.addView(mNearbyAnchorView, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.START | Gravity.CENTER_VERTICAL));
+
+        LinearLayout clkRow = new LinearLayout(mCtx);
+        clkRow.setOrientation(LinearLayout.HORIZONTAL);
+        clkRow.setGravity(Gravity.BOTTOM);
+        mNearbyClockTime = new TextView(mCtx);
+        mNearbyClockTime.setTextColor(0xFFEAF0F6);
+        mNearbyClockTime.setTextSize(TypedValue.COMPLEX_UNIT_SP, 28f);
+        mNearbyClockTime.setTypeface(mLightTf);
+        mNearbyClockTime.setFontFeatureSettings("tnum");
+        mNearbyClockAmPm = new TextView(mCtx);
+        mNearbyClockAmPm.setTextColor(0xFFA8B3C0);
+        mNearbyClockAmPm.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+        mNearbyClockAmPm.setTypeface(mLightTf);
+        clkRow.addView(mNearbyClockTime, wrap());
+        LinearLayout.LayoutParams apLp = wrap();
+        apLp.leftMargin = dp(4);
+        apLp.bottomMargin = dp(3);
+        clkRow.addView(mNearbyClockAmPm, apLp);
+        hdr.addView(clkRow, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.END | Gravity.CENTER_VERTICAL));
+        updateClock();
+
+        LinearLayout.LayoutParams hLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(42));
         hLp.bottomMargin = dp(8);
         root.addView(hdr, hLp);
 
-        int gap = dp(8);
+        int gap = dp(10);
         for (int r = 0; r < 2; r++) {
             LinearLayout row = new LinearLayout(mCtx);
             row.setOrientation(LinearLayout.HORIZONTAL);
             for (int c = 0; c < 6; c++) {
                 final int idx = r * 6 + c;
                 FrameLayout tile = new FrameLayout(mCtx);
-                tile.setBackground(roundBox(0xFF171E27, dp(6), 0x16FFFFFF));
-                tile.setPadding(dp(14), dp(14), dp(12), dp(12));
+                tile.setBackground(roundBox(0xFF0F181E, dp(6), 0));
+                tile.setPadding(dp(16), dp(16), dp(14), dp(14));
 
                 TextView lbl = new TextView(mCtx);
                 lbl.setText(POI_TITLES[idx]);
                 lbl.setTextColor(0xFFEAF0F6);
-                lbl.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+                lbl.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f);
                 lbl.setTypeface(mLightTf);
                 tile.addView(lbl, new FrameLayout.LayoutParams(
                         ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.START));
 
                 CcncSearchIcons.CategoryIconView iv = new CcncSearchIcons.CategoryIconView(mCtx, idx, POI_COLORS[idx]);
-                tile.addView(iv, new FrameLayout.LayoutParams(dp(42), dp(42), Gravity.BOTTOM | Gravity.END));
+                tile.addView(iv, new FrameLayout.LayoutParams(dp(58), dp(58), Gravity.BOTTOM | Gravity.END));
 
                 tile.setOnClickListener(v -> {
                     TouchBeep.play(mCtx);
@@ -668,30 +721,29 @@ public class CcncSearchOverlay extends FrameLayout {
 
         LinearLayout panel = new LinearLayout(mCtx);
         panel.setOrientation(LinearLayout.VERTICAL);
-        panel.setBackground(roundBox(0xF522303D, dp(6), 0x24FFFFFF));
-
-        // Header row
+        panel.setBackground(roundBox(0xF2263645, dp(8), 0x33A5B8C8));
+        // Header row matched 1:1 to official Hyundai ccNC D-map_searchlist.png
         LinearLayout hdr = new LinearLayout(mCtx);
         hdr.setOrientation(LinearLayout.HORIZONTAL);
         hdr.setGravity(Gravity.CENTER_VERTICAL);
-        hdr.setPadding(dp(12), dp(10), dp(12), dp(8));
+        hdr.setPadding(dp(14), dp(13), dp(16), dp(12));
 
         FrameLayout backMini = new FrameLayout(mCtx);
         ImageView bmIv = new ImageView(mCtx);
         bmIv.setImageResource(R.drawable.ic_ccnc_back);
         bmIv.setColorFilter(0xFFDDE5EE);
-        backMini.addView(bmIv, new FrameLayout.LayoutParams(dp(16), dp(16), Gravity.CENTER));
+        backMini.addView(bmIv, new FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER));
         backMini.setOnClickListener(v -> {
             TouchBeep.play(mCtx);
             handleBack();
         });
-        hdr.addView(backMini, new LinearLayout.LayoutParams(dp(26), dp(28)));
+        hdr.addView(backMini, new LinearLayout.LayoutParams(dp(30), dp(34)));
 
         mResTitleView = new TextView(mCtx);
         mResTitleView.setText("검색 결과");
-        mResTitleView.setTextColor(0xFFF0F5FA);
-        mResTitleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f);
-        mResTitleView.setTypeface(mMedTf);
+        mResTitleView.setTextColor(0xFFF2F6FA);
+        mResTitleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 21f);
+        mResTitleView.setTypeface(mLightTf);
         mResTitleView.setSingleLine(true);
         mResTitleView.setEllipsize(TextUtils.TruncateAt.END);
         LinearLayout.LayoutParams rtLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
@@ -700,11 +752,11 @@ public class CcncSearchOverlay extends FrameLayout {
 
         mResFuelChip = new TextView(mCtx);
         mResFuelChip.setText("일반");
-        mResFuelChip.setTextColor(0xFFEAF6F8);
-        mResFuelChip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
+        mResFuelChip.setTextColor(0xFFFFFFFF);
+        mResFuelChip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
         mResFuelChip.setTypeface(mMedTf);
-        mResFuelChip.setPadding(dp(7), dp(3), dp(7), dp(3));
-        mResFuelChip.setBackground(roundBox(0xFF1D6E7D, dp(4), 0));
+        mResFuelChip.setPadding(dp(9), dp(4), dp(9), dp(4));
+        mResFuelChip.setBackground(roundBox(0xFF1E8FA3, dp(3), 0));
         mResFuelChip.setOnClickListener(v -> {
             TouchBeep.play(mCtx);
             mFuelType = (mFuelType + 1) % FUEL_LABELS.length;
@@ -716,33 +768,58 @@ public class CcncSearchOverlay extends FrameLayout {
             }
         });
         LinearLayout.LayoutParams fcLp = wrap();
-        fcLp.rightMargin = dp(6);
+        fcLp.rightMargin = dp(8);
         hdr.addView(mResFuelChip, fcLp);
 
-        mResFilterBtn = new TextView(mCtx);
-        TextView fbTv = (TextView) mResFilterBtn;
-        fbTv.setText("필터: 전체");
-        fbTv.setTextColor(0xFFD5E0EB);
-        fbTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
-        fbTv.setPadding(dp(8), dp(4), dp(8), dp(4));
-        fbTv.setBackground(roundBox(0xFF2D3C4B, dp(4), 0x30FFFFFF));
-        fbTv.setOnClickListener(v -> {
+        // Funnel icon filter button (matching D-map_searchlist_select.png)
+        FrameLayout fbBox = new FrameLayout(mCtx);
+        fbBox.setBackground(roundBox(0xFF233240, dp(4), 0x664F6B82));
+        final FunnelIconView funnelIv = new FunnelIconView(mCtx);
+        fbBox.addView(funnelIv, new FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER));
+        fbBox.setOnClickListener(v -> {
             TouchBeep.play(mCtx);
             mGasFilterMode = (mGasFilterMode + 1) % 3;
-            fbTv.setText(mGasFilterMode == 0 ? "필터: 전체" : (mGasFilterMode == 1 ? "셀프만" : "최저가만"));
+            fbBox.setBackground(roundBox(mGasFilterMode == 0 ? 0xFF233240 : 0xFF1A6D80, dp(4),
+                    mGasFilterMode == 0 ? 0x664F6B82 : 0xFF32AFDC));
+            Toast.makeText(mCtx, mGasFilterMode == 0 ? "필터: 전체" : (mGasFilterMode == 1 ? "필터: 셀프만" : "필터: 최저가만"), Toast.LENGTH_SHORT).show();
             applySortAndRenderResults();
         });
-        LinearLayout.LayoutParams fbLp = wrap();
-        fbLp.rightMargin = dp(6);
+        mResFilterBtn = fbBox;
+        LinearLayout.LayoutParams fbLp = new LinearLayout.LayoutParams(dp(42), dp(36));
+        fbLp.rightMargin = dp(8);
         hdr.addView(mResFilterBtn, fbLp);
 
+        // Tall bordered sort pill with 2 stacked vertical dots (top cyan / bottom gray)
+        LinearLayout sortPill = new LinearLayout(mCtx);
+        sortPill.setOrientation(LinearLayout.HORIZONTAL);
+        sortPill.setGravity(Gravity.CENTER_VERTICAL);
+        sortPill.setMinimumWidth(dp(122));
+        sortPill.setPadding(dp(12), dp(6), dp(16), dp(6));
+        sortPill.setBackground(roundBox(0xFF233240, dp(4), 0x664F6B82));
+
+        LinearLayout dotsCol = new LinearLayout(mCtx);
+        dotsCol.setOrientation(LinearLayout.VERTICAL);
+        dotsCol.setGravity(Gravity.CENTER_HORIZONTAL);
+        mResSortDot1 = new View(mCtx);
+        mResSortDot1.setBackground(roundBox(0xFF32AFDC, dp(99), 0));
+        dotsCol.addView(mResSortDot1, new LinearLayout.LayoutParams(dp(5), dp(5)));
+        mResSortDot2 = new View(mCtx);
+        mResSortDot2.setBackground(roundBox(0xFF6B7D8E, dp(99), 0));
+        LinearLayout.LayoutParams d2Lp = new LinearLayout.LayoutParams(dp(5), dp(5));
+        d2Lp.topMargin = dp(4);
+        dotsCol.addView(mResSortDot2, d2Lp);
+        sortPill.addView(dotsCol, wrap());
+
         mResSortBtn = new TextView(mCtx);
-        mResSortBtn.setText("• 추천순");
+        mResSortBtn.setText("추천순");
         mResSortBtn.setTextColor(0xFFEAF0F6);
-        mResSortBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
-        mResSortBtn.setPadding(dp(10), dp(4), dp(10), dp(4));
-        mResSortBtn.setBackground(roundBox(0xFF2C3B4A, dp(4), 0x38FFFFFF));
-        mResSortBtn.setOnClickListener(v -> {
+        mResSortBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
+        mResSortBtn.setTypeface(mLightTf);
+        mResSortBtn.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams sbLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        sbLp.leftMargin = dp(10);
+        sortPill.addView(mResSortBtn, sbLp);
+        sortPill.setOnClickListener(v -> {
             TouchBeep.play(mCtx);
             if (mIsGasMode) {
                 mSortMode = (mSortMode == SORT_PRICE) ? SORT_DIST : SORT_PRICE;
@@ -751,13 +828,13 @@ public class CcncSearchOverlay extends FrameLayout {
             }
             applySortAndRenderResults();
         });
-        hdr.addView(mResSortBtn, wrap());
+        hdr.addView(sortPill, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(36)));
         panel.addView(hdr, matchWrap());
 
         // Gas 3-tab strip: 경로 | 현 위치 ↻ | 목적지
         mGasTabsRow = new LinearLayout(mCtx);
         mGasTabsRow.setOrientation(LinearLayout.HORIZONTAL);
-        mGasTabsRow.setBackgroundColor(0xFF333B46);
+        mGasTabsRow.setBackgroundColor(0xFF323C47);
         String[] gTabs = {"경로", "현 위치 ↻", "목적지"};
         for (int i = 0; i < 3; i++) {
             final int ti = i;
@@ -766,11 +843,12 @@ public class CcncSearchOverlay extends FrameLayout {
             tab.setGravity(Gravity.CENTER);
             TextView tv = new TextView(mCtx);
             tv.setText(gTabs[i]);
-            tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+            tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f);
+            tv.setTypeface(mLightTf);
             tv.setGravity(Gravity.CENTER);
-            tv.setPadding(0, dp(7), 0, dp(6));
+            tv.setPadding(0, dp(10), 0, dp(9));
             View ind = new View(mCtx);
-            ind.setBackgroundColor(0xFF40A4BC);
+            ind.setBackgroundColor(0xFF32AFDC);
             tab.addView(tv, matchWrap());
             tab.addView(ind, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(2)));
             tab.setOnClickListener(v -> {
@@ -810,11 +888,21 @@ public class CcncSearchOverlay extends FrameLayout {
         mResEmptyView.setPadding(dp(16), dp(24), dp(16), dp(24));
         mResListBox.addView(mResEmptyView, matchWrap());
 
-        FrameLayout.LayoutParams pLp = new FrameLayout.LayoutParams(dp(420), ViewGroup.LayoutParams.MATCH_PARENT, Gravity.START);
-        pLp.leftMargin = dp(8);
-        pLp.topMargin = dp(8);
-        pLp.bottomMargin = dp(8);
+        FrameLayout.LayoutParams pLp = new FrameLayout.LayoutParams(dp(580), ViewGroup.LayoutParams.MATCH_PARENT, Gravity.START);
+        pLp.leftMargin = dp(12);
+        pLp.topMargin = dp(10);
+        pLp.bottomMargin = dp(60);
         outer.addView(panel, pLp);
+        outer.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+            int w = r - l;
+            if (w > dp(200)) {
+                int targetW = Math.min(dp(610), Math.round(w * 0.48f));
+                if (panel.getLayoutParams().width != targetW) {
+                    panel.getLayoutParams().width = targetW;
+                    panel.requestLayout();
+                }
+            }
+        });
         return outer;
     }
 
@@ -855,14 +943,21 @@ public class CcncSearchOverlay extends FrameLayout {
         mDisplayResults.addAll(list);
         if (mSelectedIdx >= mDisplayResults.size()) mSelectedIdx = 0;
 
-        // Update header & tab states
+        // Update header & tab states with muted count matching D-map_searchlist.png
         String titleBase = mIsGasMode ? "주유소/LPG충전소" : "검색 결과";
-        mResTitleView.setText(titleBase + " (" + mDisplayResults.size() + ")");
+        String countPart = " (" + mDisplayResults.size() + ")";
+        SpannableString titleSp = new SpannableString(titleBase + countPart);
+        titleSp.setSpan(new ForegroundColorSpan(0xFF9EB0C2), titleBase.length(),
+                titleBase.length() + countPart.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        mResTitleView.setText(titleSp);
         mResFuelChip.setVisibility(mIsGasMode ? VISIBLE : GONE);
         mResFuelChip.setText(FUEL_LABELS[mFuelType]);
         mResFilterBtn.setVisibility(mIsGasMode ? VISIBLE : GONE);
         mGasTabsRow.setVisibility(mIsGasMode ? VISIBLE : GONE);
-        mResSortBtn.setText(mSortMode == SORT_PRICE ? "• 가격순" : (mSortMode == SORT_DIST ? "• 거리순" : "• 추천순"));
+        boolean primarySort = mIsGasMode ? (mSortMode == SORT_PRICE) : (mSortMode == SORT_DEFAULT);
+        mResSortBtn.setText(mSortMode == SORT_PRICE ? "가격순" : (mSortMode == SORT_DIST ? "거리순" : "추천순"));
+        if (mResSortDot1 != null) mResSortDot1.setBackground(roundBox(primarySort ? 0xFF32AFDC : 0xFF6B7D8E, dp(99), 0));
+        if (mResSortDot2 != null) mResSortDot2.setBackground(roundBox(primarySort ? 0xFF6B7D8E : 0xFF32AFDC, dp(99), 0));
         for (int i = 0; i < 3; i++) {
             boolean on = (i == mGasTab);
             mGasTabViews[i].setTextColor(on ? 0xFFF0F5FA : 0xFF98A3B0);
@@ -886,54 +981,57 @@ public class CcncSearchOverlay extends FrameLayout {
 
             LinearLayout rowWrap = new LinearLayout(mCtx);
             rowWrap.setOrientation(LinearLayout.VERTICAL);
-            rowWrap.setBackgroundColor(sel ? 0x2240A4BC : Color.TRANSPARENT);
+            rowWrap.setBackgroundColor(sel ? 0x1A32AFDC : Color.TRANSPARENT);
 
             LinearLayout row = new LinearLayout(mCtx);
             row.setOrientation(LinearLayout.HORIZONTAL);
             row.setGravity(Gravity.CENTER_VERTICAL);
-            row.setPadding(dp(10), dp(10), dp(10), dp(10));
+            row.setPadding(dp(12), dp(14), dp(16), dp(14));
 
-            // Bearing arrow + distance column
+            // Bearing arrow + distance column (spacious 64dp column matching official ccNC)
             LinearLayout distCol = new LinearLayout(mCtx);
             distCol.setOrientation(LinearLayout.VERTICAL);
             distCol.setGravity(Gravity.CENTER);
             float distM = (refLat != 0.0 && item.hasCoords()) ? calcDistMeters(refLat, refLng, item.lat, item.lng) : -1f;
             float bearing = (refLat != 0.0 && item.hasCoords()) ? calcBearing(refLat, refLng, item.lat, item.lng) : 0f;
             CcncSearchIcons.BearingArrowView arrow = new CcncSearchIcons.BearingArrowView(mCtx);
-            arrow.setArrow(bearing, sel ? 0xFF40A4BC : 0xFF8CCAE0);
-            distCol.addView(arrow, new LinearLayout.LayoutParams(dp(16), dp(16)));
+            arrow.setArrow(bearing, sel ? 0xFF32AFDC : 0xFF8CCAE0);
+            distCol.addView(arrow, new LinearLayout.LayoutParams(dp(22), dp(22)));
             TextView dTv = new TextView(mCtx);
             dTv.setText(distM >= 0 ? formatDist(distM) : "-");
-            dTv.setTextColor(sel ? 0xFF40A4BC : 0xFF9FB0C2);
-            dTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
+            dTv.setTextColor(sel ? 0xFF32AFDC : 0xFFCBD5DF);
+            dTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+            dTv.setTypeface(mLightTf);
             dTv.setGravity(Gravity.CENTER);
-            distCol.addView(dTv, wrap());
-            row.addView(distCol, new LinearLayout.LayoutParams(dp(44), ViewGroup.LayoutParams.WRAP_CONTENT));
+            LinearLayout.LayoutParams dtLp = wrap();
+            dtLp.topMargin = dp(4);
+            distCol.addView(dTv, dtLp);
+            row.addView(distCol, new LinearLayout.LayoutParams(dp(64), ViewGroup.LayoutParams.WRAP_CONTENT));
 
-            // Brand / Place badge
+            // Brand / Place badge (larger 34dp square card matching official D-map_searchlist.png)
             TextView badge = new TextView(mCtx);
             String bTxt = mIsGasMode ? shortBrand(item.brand) : "P";
-            int bCol = mIsGasMode ? brandColor(item.brand) : 0xFFEAF0F6;
+            int bCol = mIsGasMode ? brandColor(item.brand) : 0xFFFFFFFF;
             int bTxtCol = mIsGasMode ? Color.WHITE : 0xFF22303D;
             badge.setText(bTxt);
             badge.setTextColor(bTxtCol);
-            badge.setTextSize(TypedValue.COMPLEX_UNIT_SP, mIsGasMode ? 8.5f : 11f);
+            badge.setTextSize(TypedValue.COMPLEX_UNIT_SP, mIsGasMode ? 10.5f : 14f);
             badge.setTypeface(mMedTf);
             badge.setGravity(Gravity.CENTER);
             badge.setBackground(roundBox(bCol, dp(4), 0x22000000));
-            LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(dp(26), dp(26));
-            bLp.leftMargin = dp(4);
-            bLp.rightMargin = dp(8);
+            LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(dp(34), dp(34));
+            bLp.leftMargin = dp(6);
+            bLp.rightMargin = dp(12);
             row.addView(badge, bLp);
 
-            // Title + address
+            // Title + address (spacious 18.5sp / 14.5sp)
             LinearLayout infoCol = new LinearLayout(mCtx);
             infoCol.setOrientation(LinearLayout.VERTICAL);
             TextView nTv = new TextView(mCtx);
             nTv.setText(item.name);
-            nTv.setTextColor(sel ? 0xFF40A4BC : 0xFFEEF3F8);
-            nTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
-            nTv.setTypeface(mMedTf);
+            nTv.setTextColor(sel ? 0xFF32AFDC : 0xFFF0F5FA);
+            nTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18.5f);
+            nTv.setTypeface(mLightTf);
             nTv.setSingleLine(true);
             nTv.setEllipsize(TextUtils.TruncateAt.END);
             infoCol.addView(nTv, matchWrap());
@@ -942,11 +1040,14 @@ public class CcncSearchOverlay extends FrameLayout {
             String addrText = !item.address.isEmpty() ? item.address
                     : (item.hasCoords() ? String.format(Locale.US, "%.4f, %.4f", item.lat, item.lng) : "");
             aTv.setText(addrText);
-            aTv.setTextColor(sel ? 0xFF40A4BC : 0xFF8E9EAE);
-            aTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
+            aTv.setTextColor(sel ? 0xFF32AFDC : 0xFF96A4B2);
+            aTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+            aTv.setTypeface(mLightTf);
             aTv.setSingleLine(true);
             aTv.setEllipsize(TextUtils.TruncateAt.END);
-            infoCol.addView(aTv, matchWrap());
+            LinearLayout.LayoutParams atLp = matchWrap();
+            atLp.topMargin = dp(3);
+            infoCol.addView(aTv, atLp);
             row.addView(infoCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
             if (mIsGasMode && fuelPrice > 0) {
@@ -955,26 +1056,27 @@ public class CcncSearchOverlay extends FrameLayout {
                 pCol.setGravity(Gravity.END);
                 TextView pTv = new TextView(mCtx);
                 pTv.setText(String.format(Locale.US, "₩ %,d", fuelPrice));
-                pTv.setTextColor(isLowest ? 0xFF40A4BC : 0xFFE6EEF6);
-                pTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
-                pTv.setTypeface(mMedTf);
+                pTv.setTextColor(isLowest ? 0xFF32AFDC : 0xFFE6EEF6);
+                pTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18.5f);
+                pTv.setTypeface(mLightTf);
+                pTv.setFontFeatureSettings("tnum");
                 pCol.addView(pTv, wrap());
                 if (item.isSelf) {
                     TextView sf = new TextView(mCtx);
                     sf.setText("셀프");
                     sf.setTextColor(0xFF9FB0C2);
-                    sf.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f);
+                    sf.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
                     pCol.addView(sf, wrap());
                 }
                 LinearLayout.LayoutParams pcLp = wrap();
-                pcLp.leftMargin = dp(6);
+                pcLp.leftMargin = dp(10);
                 row.addView(pCol, pcLp);
             } else {
                 TextView chev = new TextView(mCtx);
                 chev.setText(mExpandedIdx == idx ? "⌃" : "⌄");
-                chev.setTextColor(0xFF9EB0C0);
-                chev.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f);
-                chev.setPadding(dp(8), dp(2), dp(4), dp(2));
+                chev.setTextColor(0xFFCBD5DF);
+                chev.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f);
+                chev.setPadding(dp(10), dp(4), dp(6), dp(4));
                 chev.setOnClickListener(v -> {
                     TouchBeep.play(mCtx);
                     mExpandedIdx = (mExpandedIdx == idx) ? -1 : idx;
@@ -996,14 +1098,17 @@ public class CcncSearchOverlay extends FrameLayout {
                         + String.format(Locale.US, "좌표: %.5f, %.5f", item.lat, item.lng);
                 ext.setText(extra);
                 ext.setTextColor(0xFF9EB0C2);
-                ext.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
-                ext.setPadding(dp(58), 0, dp(12), dp(10));
+                ext.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+                ext.setPadding(dp(78), 0, dp(16), dp(12));
                 rowWrap.addView(ext, matchWrap());
             }
 
             View sep = new View(mCtx);
-            sep.setBackgroundColor(0x18FFFFFF);
-            rowWrap.addView(sep, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)));
+            sep.setBackgroundColor(0x22FFFFFF);
+            LinearLayout.LayoutParams spLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1));
+            spLp.leftMargin = dp(16);
+            spLp.rightMargin = dp(16);
+            rowWrap.addView(sep, spLp);
             mResListBox.addView(rowWrap, matchWrap());
         }
 
@@ -1015,47 +1120,114 @@ public class CcncSearchOverlay extends FrameLayout {
     // SCREEN 5: RECENT DESTINATIONS / SAVED PLACES
     // =========================================================================
     private View buildSavedView() {
-        LinearLayout root = new LinearLayout(mCtx);
-        root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(0xF5141C25);
-        root.setPadding(dp(18), dp(12), dp(18), dp(12));
+        // Matches Hyundai ccNC D-map_searchlist_destination.png & D-map_place_main.png:
+        // Translucent left-side card over the live map with tab bar + cyan active indicator.
+        FrameLayout outer = new FrameLayout(mCtx);
+        outer.setBackgroundColor(Color.TRANSPARENT);
 
+        LinearLayout panel = new LinearLayout(mCtx);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setBackground(roundBox(0xF91E2A35, dp(8), 0x1EFFFFFF));
         LinearLayout hdr = new LinearLayout(mCtx);
         hdr.setOrientation(LinearLayout.HORIZONTAL);
         hdr.setGravity(Gravity.CENTER_VERTICAL);
+        hdr.setPadding(dp(14), dp(12), dp(14), dp(10));
 
         FrameLayout bk = new FrameLayout(mCtx);
         ImageView bkIv = new ImageView(mCtx);
         bkIv.setImageResource(R.drawable.ic_ccnc_back);
-        bkIv.setColorFilter(0xFFE6ECF2);
-        bk.addView(bkIv, new FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER));
+        bkIv.setColorFilter(0xFFDDE5EE);
+        bk.addView(bkIv, new FrameLayout.LayoutParams(dp(16), dp(16), Gravity.CENTER));
         bk.setOnClickListener(v -> {
             TouchBeep.play(mCtx);
             handleBack();
         });
-        hdr.addView(bk, new LinearLayout.LayoutParams(dp(34), dp(34)));
+        hdr.addView(bk, new LinearLayout.LayoutParams(dp(28), dp(28)));
 
         mSavedTitleView = new TextView(mCtx);
         mSavedTitleView.setTextColor(0xFFF0F5FA);
         mSavedTitleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f);
         mSavedTitleView.setTypeface(mMedTf);
         LinearLayout.LayoutParams stLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        stLp.leftMargin = dp(8);
+        stLp.leftMargin = dp(4);
         hdr.addView(mSavedTitleView, stLp);
-        root.addView(hdr, matchWrap());
+
+        mSavedSortPill = new TextView(mCtx);
+        mSavedSortPill.setText("• 날짜순");
+        mSavedSortPill.setTextColor(0xFFDCE4EC);
+        mSavedSortPill.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        mSavedSortPill.setPadding(dp(10), dp(4), dp(10), dp(4));
+        mSavedSortPill.setBackground(roundBox(0xFF2B3946, dp(4), 0x2EFFFFFF));
+        hdr.addView(mSavedSortPill, wrap());
+        panel.addView(hdr, matchWrap());
+
+        mSavedTabsRow = new LinearLayout(mCtx);
+        mSavedTabsRow.setOrientation(LinearLayout.HORIZONTAL);
+        mSavedTabsRow.setBackgroundColor(0xFF25323E);
+        panel.addView(mSavedTabsRow, matchWrap());
+
+        View div = new View(mCtx);
+        div.setBackgroundColor(0x1EFFFFFF);
+        panel.addView(div, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)));
 
         ScrollView sv = new ScrollView(mCtx);
         mSavedListBox = new LinearLayout(mCtx);
         mSavedListBox.setOrientation(LinearLayout.VERTICAL);
         sv.addView(mSavedListBox);
-        LinearLayout.LayoutParams svLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
-        svLp.topMargin = dp(8);
-        root.addView(sv, svLp);
-        return root;
+        panel.addView(sv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        FrameLayout.LayoutParams pLp = new FrameLayout.LayoutParams(dp(520), ViewGroup.LayoutParams.MATCH_PARENT, Gravity.START);
+        pLp.leftMargin = dp(12);
+        pLp.topMargin = dp(10);
+        pLp.bottomMargin = dp(58);
+        outer.addView(panel, pLp);
+        outer.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+            int w = r - l;
+            if (w > dp(200)) {
+                int targetW = Math.min(dp(540), Math.round(w * 0.47f));
+                if (panel.getLayoutParams().width != targetW) {
+                    panel.getLayoutParams().width = targetW;
+                    panel.requestLayout();
+                }
+            }
+        });
+        return outer;
     }
 
     private void populateSavedOrRecent(boolean isRecent) {
+        mSavedIsRecent = isRecent;
+        mSavedTabIdx = isRecent ? 1 : 0;
         mSavedTitleView.setText(isRecent ? "최근 목적지" : "등록 지점");
+        if (mSavedSortPill != null) mSavedSortPill.setVisibility(isRecent ? VISIBLE : GONE);
+        if (mSavedTabsRow != null) {
+            mSavedTabsRow.removeAllViews();
+            String[] tabs = isRecent ? new String[]{"자주 가는 위치", "목적지", "검색지"}
+                    : new String[]{"즐겨찾기", "등록지점"};
+            for (int i = 0; i < tabs.length; i++) {
+                final int ti = i;
+                boolean on = (i == mSavedTabIdx);
+                LinearLayout tab = new LinearLayout(mCtx);
+                tab.setOrientation(LinearLayout.VERTICAL);
+                tab.setGravity(Gravity.CENTER);
+                TextView tv = new TextView(mCtx);
+                tv.setText(tabs[i]);
+                tv.setTextColor(on ? 0xFF32AFDC : 0xFF98A5B3);
+                tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+                tv.setTypeface(on ? mMedTf : mLightTf);
+                tv.setGravity(Gravity.CENTER);
+                tv.setPadding(0, dp(8), 0, dp(7));
+                View ind = new View(mCtx);
+                ind.setBackgroundColor(on ? 0xFF32AFDC : Color.TRANSPARENT);
+                tab.addView(tv, matchWrap());
+                tab.addView(ind, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(2)));
+                tab.setOnClickListener(v -> {
+                    TouchBeep.play(mCtx);
+                    mSavedTabIdx = ti;
+                    Toast.makeText(mCtx, tabs[ti] + " 항목을 표시합니다", Toast.LENGTH_SHORT).show();
+                });
+                mSavedTabsRow.addView(tab, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            }
+        }
         mSavedListBox.removeAllViews();
         List<CcncSearchStore.PlaceItem> items = isRecent
                 ? CcncSearchStore.getRecents(mCtx) : CcncSearchStore.getSaved(mCtx);
@@ -1070,48 +1242,101 @@ public class CcncSearchOverlay extends FrameLayout {
             return;
         }
         Location cur = mHost.getCurrentLocation();
+        SimpleDateFormat dFmt = new SimpleDateFormat("yyyy. MM. dd.", Locale.US);
+        SimpleDateFormat tFmt = new SimpleDateFormat("h:mm a", Locale.US);
         for (CcncSearchStore.PlaceItem item : items) {
+            LinearLayout rowWrap = new LinearLayout(mCtx);
+            rowWrap.setOrientation(LinearLayout.VERTICAL);
+
             LinearLayout row = new LinearLayout(mCtx);
             row.setOrientation(LinearLayout.HORIZONTAL);
             row.setGravity(Gravity.CENTER_VERTICAL);
-            row.setBackground(roundBox(0xFF1D2834, dp(6), 0x1AFFFFFF));
-            row.setPadding(dp(14), dp(12), dp(12), dp(12));
+            row.setPadding(dp(12), dp(12), dp(12), dp(12));
+
+            // Left icon + distance column matching D-map_searchlist_destination.png
+            LinearLayout iconCol = new LinearLayout(mCtx);
+            iconCol.setOrientation(LinearLayout.VERTICAL);
+            iconCol.setGravity(Gravity.CENTER);
+            ImageView iv = new ImageView(mCtx);
+            iv.setImageResource(isRecent ? R.drawable.ic_ccnc_flag : R.drawable.ic_ccnc_home);
+            iv.setColorFilter(0xFF32AFDC);
+            iconCol.addView(iv, new LinearLayout.LayoutParams(dp(18), dp(18)));
+            if (cur != null && item.hasCoords()) {
+                float d = calcDistMeters(cur.getLatitude(), cur.getLongitude(), item.lat, item.lng);
+                TextView dTv = new TextView(mCtx);
+                dTv.setText(formatDist(d));
+                dTv.setTextColor(0xFF32AFDC);
+                dTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
+                dTv.setGravity(Gravity.CENTER);
+                LinearLayout.LayoutParams dLp = wrap();
+                dLp.topMargin = dp(3);
+                iconCol.addView(dTv, dLp);
+            }
+            row.addView(iconCol, new LinearLayout.LayoutParams(dp(52), ViewGroup.LayoutParams.WRAP_CONTENT));
 
             LinearLayout col = new LinearLayout(mCtx);
             col.setOrientation(LinearLayout.VERTICAL);
             TextView nt = new TextView(mCtx);
             nt.setText(item.name);
-            nt.setTextColor(0xFFF0F5FA);
-            nt.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
+            nt.setTextColor(0xFF32AFDC);
+            nt.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
             nt.setTypeface(mMedTf);
+            nt.setSingleLine(true);
+            nt.setEllipsize(TextUtils.TruncateAt.END);
             col.addView(nt, matchWrap());
-            String sub = item.address;
-            if (cur != null && item.hasCoords()) {
-                float d = calcDistMeters(cur.getLatitude(), cur.getLongitude(), item.lat, item.lng);
-                sub = formatDist(d) + (sub.isEmpty() ? "" : "  ·  " + sub);
-            }
-            if (!sub.isEmpty()) {
+            if (!item.address.isEmpty()) {
                 TextView at = new TextView(mCtx);
-                at.setText(sub);
-                at.setTextColor(0xFF93A3B3);
+                at.setText(item.address);
+                at.setTextColor(0xFF9EB0C2);
                 at.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
-                col.addView(at, matchWrap());
+                at.setSingleLine(true);
+                at.setEllipsize(TextUtils.TruncateAt.END);
+                LinearLayout.LayoutParams aLp = matchWrap();
+                aLp.topMargin = dp(2);
+                col.addView(at, aLp);
             }
-            row.addView(col, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            cLp.leftMargin = dp(6);
+            cLp.rightMargin = dp(8);
+            row.addView(col, cLp);
+
+            LinearLayout rCol = new LinearLayout(mCtx);
+            rCol.setOrientation(LinearLayout.HORIZONTAL);
+            rCol.setGravity(Gravity.CENTER_VERTICAL);
+            if (isRecent && item.savedMs > 0) {
+                LinearLayout ts = new LinearLayout(mCtx);
+                ts.setOrientation(LinearLayout.VERTICAL);
+                ts.setGravity(Gravity.END);
+                Date dt = new Date(item.savedMs);
+                TextView dv = new TextView(mCtx);
+                dv.setText(dFmt.format(dt));
+                dv.setTextColor(0xFF7CA7B8);
+                dv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f);
+                ts.addView(dv, wrap());
+                TextView tv = new TextView(mCtx);
+                tv.setText(tFmt.format(dt));
+                tv.setTextColor(0xFF7CA7B8);
+                tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f);
+                ts.addView(tv, wrap());
+                rCol.addView(ts, wrap());
+            }
 
             TextView del = new TextView(mCtx);
             del.setText("삭제");
-            del.setTextColor(0xFF9FB0C2);
-            del.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
-            del.setPadding(dp(10), dp(6), dp(10), dp(6));
-            del.setBackground(roundBox(0xFF2B3948, dp(5), 0x22FFFFFF));
+            del.setTextColor(0xFFD0DAE4);
+            del.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
+            del.setPadding(dp(9), dp(5), dp(9), dp(5));
+            del.setBackground(roundBox(0xFF2B3948, dp(4), 0x22FFFFFF));
             del.setOnClickListener(v -> {
                 TouchBeep.play(mCtx);
                 if (isRecent) CcncSearchStore.removeRecent(mCtx, item);
                 else CcncSearchStore.removeSaved(mCtx, item);
                 populateSavedOrRecent(isRecent);
             });
-            row.addView(del, wrap());
+            LinearLayout.LayoutParams delLp = wrap();
+            delLp.leftMargin = dp(8);
+            rCol.addView(del, delLp);
+            row.addView(rCol, wrap());
 
             row.setOnClickListener(v -> {
                 TouchBeep.play(mCtx);
@@ -1119,9 +1344,11 @@ public class CcncSearchOverlay extends FrameLayout {
                 hide();
                 mHost.onSetDestination(item);
             });
-            LinearLayout.LayoutParams rLp = matchWrap();
-            rLp.bottomMargin = dp(6);
-            mSavedListBox.addView(row, rLp);
+            rowWrap.addView(row, matchWrap());
+            View sep = new View(mCtx);
+            sep.setBackgroundColor(0x18FFFFFF);
+            rowWrap.addView(sep, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)));
+            mSavedListBox.addView(rowWrap, matchWrap());
         }
     }
 
@@ -1271,6 +1498,29 @@ public class CcncSearchOverlay extends FrameLayout {
 
     private LinearLayout.LayoutParams wrap() {
         return new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+    }
+
+    private static final class FunnelIconView extends View {
+        private final Paint mPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        FunnelIconView(Context ctx) {
+            super(ctx);
+            mPaint.setColor(0xFFEAF0F6);
+            mPaint.setStyle(Paint.Style.FILL);
+        }
+        @Override
+        protected void onDraw(Canvas c) {
+            super.onDraw(c);
+            float w = getWidth(), h = getHeight();
+            Path p = new Path();
+            p.moveTo(w * 0.14f, h * 0.18f);
+            p.lineTo(w * 0.86f, h * 0.18f);
+            p.lineTo(w * 0.56f, h * 0.55f);
+            p.lineTo(w * 0.56f, h * 0.86f);
+            p.lineTo(w * 0.44f, h * 0.78f);
+            p.lineTo(w * 0.44f, h * 0.55f);
+            p.close();
+            c.drawPath(p, mPaint);
+        }
     }
 
     private int dp(int v) {

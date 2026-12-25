@@ -34,6 +34,7 @@ public final class LiveDisplayBridge {
         void onExtReady(int displayId);
         void onExtAppShown(int displayId, String pkg);
         void onExtError(String msg);
+        void onExtAppEmpty(int displayId);
     }
 
     private static Messenger sHostMessenger;
@@ -322,6 +323,10 @@ public final class LiveDisplayBridge {
             case RootMapDisplay.EVT_EXT_ERROR:
                 Log.w(TAG, "EVT_EXT_ERROR: " + text);
                 if (sExtListener != null) sExtListener.onExtError(text);
+                return true;
+            case RootMapDisplay.EVT_EXT_EMPTY:
+                Log.i(TAG, "EVT_EXT_EMPTY: displayId=" + msg.arg1);
+                if (sExtListener != null) sExtListener.onExtAppEmpty(msg.arg1);
                 return true;
             default:
                 return false;

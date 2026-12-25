@@ -11,5 +11,18 @@ bluetooth.profile.a2dp.source.enabled=false
 bluetooth.profile.avrcp.target.enabled=false
 bluetooth.profile.hfp.ag.enabled=false
 
+# Disable unused profiles to prevent AOSP L2CAP RCB pool exhaustion
+# (fixes "L2CA_Register: L2CAP - no RCB available, PSM: 0x1007" blocking AVRCP 1.6 BIP cover art)
+bluetooth.profile.map.server.enabled=false
+bluetooth.profile.pbap.server.enabled=false
+bluetooth.profile.opp.enabled=false
+bluetooth.profile.pan.nap.enabled=false
+bluetooth.profile.pan.panu.enabled=false
+bluetooth.profile.sap.server.enabled=false
+bluetooth.profile.hid.device.enabled=false
+bluetooth.profile.hid.host.enabled=false
+bluetooth.profile.asha.central.enabled=false
+bluetooth.profile.bas.client.enabled=false
+
 # Class of Device: 0x240408 (Audio + Rendering | Audio/Video | Hands-free)
 bluetooth.device.class_of_device=36,4,8

@@ -13,6 +13,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.pm.PackageManager;
+import android.content.res.Configuration;
 import android.database.Cursor;
 import android.graphics.Bitmap;
 import android.graphics.Color;
@@ -96,16 +97,19 @@ public class MainActivity extends Activity implements MediaBridge.Listener, Call
     private static final int SCR_MEDIA = 1;
     private static final int SCR_PHONE = 2;
     private static final int SCR_SETTINGS = 3;
+    private static final int SCR_EXT_APPS = 4;
 
     private static final int PHONE_TAB_RECENTS = 0;
     private static final int PHONE_TAB_CONTACTS = 1;
     private static final int PHONE_TAB_KEYPAD = 2;
 
     private static final int SET_TAB_DEVICES = 0;
-    private static final int SET_TAB_CODEC = 1;
-    private static final int SET_TAB_AUTO = 2;
-    private static final int SET_TAB_MAP = 3;
-    private static final int SET_TAB_DIAG = 4;
+    private static final int SET_TAB_NAV = 1;
+    private static final int SET_TAB_DISPLAY = 2;
+    private static final int SET_TAB_SOUND = 3;
+    private static final int SET_TAB_AUTO = 4;
+    private static final int SET_TAB_BT_INFO = 5;
+    private static final int SET_TAB_DIAG = 6;
 
     private static final int[] CARD_TINTS = {
             0xFF202A36, 0xFF1D2E2E, 0xFF2B222E, 0xFF1D2534, 0xFF1B2B30, 0xFF28262F
@@ -113,6 +117,7 @@ public class MainActivity extends Activity implements MediaBridge.Listener, Call
 
     private final Handler mMain = new Handler(Looper.getMainLooper());
     private final ExecutorService mBg = Executors.newSingleThreadExecutor();
+    private volatile boolean mDestroyed = false;
     private final SimpleDateFormat mTimeFmt = new SimpleDateFormat("h:mm", Locale.US);
     private final SimpleDateFormat mAmPmFmt = new SimpleDateFormat("a", Locale.US);
     private final SimpleDateFormat mDateFmt = new SimpleDateFormat("M월 d일 (E)", Locale.KOREA);
@@ -149,6 +154,16 @@ public class MainActivity extends Activity implements MediaBridge.Listener, Call
     private View mMediaScreen;
     private View mPhoneScreen;
     private View mSettingsScreen;
+    private View mExtAppsScreen;
+
+    // EXTERNAL APPS views
+    private LinearLayout mExtAppsGrid;
+    private TextView mExtAppsCountView;
+    private TextView mExtAppsClockTime;
+    private TextView mExtAppsClockAmPm;
+    private ImageView mExtAppsMiniArt;
+    private TextView mExtAppsMiniTitle;
+    private ImageButton mExtAppsMiniPlayBtn;
 
     // HOME views
     private TextView mHomeDriverView;
@@ -203,6 +218,8 @@ public class MainActivity extends Activity implements MediaBridge.Listener, Call
     private TextView mMediaQueueCountView;
     private TextView mMediaTabQueue;
     private TextView mMediaTabLib;
+    private View mMediaTabQueueInd;
+    private View mMediaTabLibInd;
     private CcncMediaPlaceholderView mMediaArtPlaceholder;
     private LinearLayout mMediaQueueDrawer;
     private TextView mMediaDrawerTitle;
@@ -249,10 +266,11 @@ public class MainActivity extends Activity implements MediaBridge.Listener, Call
     private TextView mSetHeaderTitle;
     private TextView mSetClockTime;
     private TextView mSetClockAmPm;
-    private final LinearLayout[] mSetNavRows = new LinearLayout[5];
-    private final View[] mSetNavBars = new View[5];
-    private final TextView[] mSetNavTexts = new TextView[5];
-    private final View[] mSetPanes = new View[5];
+    private final LinearLayout[] mSetNavRows = new LinearLayout[7];
+    private final View[] mSetNavBars = new View[7];
+    private final TextView[] mSetNavTexts = new TextView[7];
+    private final View[] mSetPanes = new View[7];
+    private LinearLayout mSetDevicesDockBtns;
     private LinearLayout mBondedListBox;
     private TextView mLocalBtNameView;
     private TextView mCodecStatusText;
@@ -328,6 +346,15 @@ public class MainActivity extends Activity implements MediaBridge.Listener, Call
         }
     };
 
+    private int mSysDensityDpi = 0;
+    private int mSysScreenW = 0;
+    private int mSysScreenH = 0;
+    private final Runnable mRecreateForConfig = () -> {
+        if (!isFinishing() && !isDestroyed()) {
+            recreate();
+        }
+    };
+
     @Override
     protected void attachBaseContext(Context newBase) {
         super.attachBaseContext(HeadunitPrefs.wrapWithDpi(newBase));
@@ -336,6 +363,10 @@ public class MainActivity extends Activity implements MediaBridge.Listener, Call
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        Configuration sysCfg = getApplicationContext().getResources().getConfiguration();
+        mSysDensityDpi = sysCfg.densityDpi;
+        mSysScreenW = sysCfg.screenWidthDp;
+        mSysScreenH = sysCfg.screenHeightDp;
         mAudioManager = getSystemService(AudioManager.class);
         mLightTf = Typeface.create("sans-serif-light", Typeface.NORMAL);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
@@ -369,7 +400,7 @@ public class MainActivity extends Activity implements MediaBridge.Listener, Call
         if (sReopenMapTab) {
             sReopenMapTab = false;
             showScreen(SCR_SETTINGS);
-            selectSettingsTab(SET_TAB_MAP);
+            selectSettingsTab(SET_TAB_DISPLAY);
         } else if (!handleIncomingIntent(getIntent())) {
             showScreen(SCR_HOME);
         }
@@ -379,6 +410,21 @@ public class MainActivity extends Activity implements MediaBridge.Listener, Call
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
         if (hasFocus) applyImmersiveMode();
+    }
+
+    @Override
+    public void onConfigurationChanged(Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        boolean changed = newConfig.densityDpi != mSysDensityDpi
+                || newConfig.screenWidthDp != mSysScreenW
+                || newConfig.screenHeightDp != mSysScreenH;
+        if (changed && !isFinishing() && !isDestroyed()) {
+            mSysDensityDpi = newConfig.densityDpi;
+            mSysScreenW = newConfig.screenWidthDp;
+            mSysScreenH = newConfig.screenHeightDp;
+            mMain.removeCallbacks(mRecreateForConfig);
+            mMain.postDelayed(mRecreateForConfig, 150L);
+        }
     }
 
     @Override
@@ -442,6 +488,8 @@ public class MainActivity extends Activity implements MediaBridge.Listener, Call
 
     @Override
     protected void onDestroy() {
+        mDestroyed = true;
+        mMain.removeCallbacks(mRecreateForConfig);
         mMain.removeCallbacks(mReturnNavToCard);
         LiveDisplayBridge.setCardListener(null);
         LiveDisplayBridge.updateCardSurface(this, null, 0, 0, LIVE_MAP_DPI, false);
@@ -453,6 +501,7 @@ public class MainActivity extends Activity implements MediaBridge.Listener, Call
         CallStateHub.attachMediaBridge(null);
         if (mMapCardView != null) mMapCardView.release();
         if (mMediaBridge != null) mMediaBridge.destroy();
+        mMain.removeCallbacksAndMessages(null);
         mBg.shutdownNow();
         super.onDestroy();
     }
@@ -517,6 +566,10 @@ public class MainActivity extends Activity implements MediaBridge.Listener, Call
                 showScreen(SCR_SETTINGS);
                 selectSettingsTab(SET_TAB_DEVICES);
                 return true;
+            } else if ("nav".equals(openTab)) {
+                showScreen(SCR_SETTINGS);
+                selectSettingsTab(SET_TAB_NAV);
+                return true;
             }
         }
         if (intent.hasCategory(Intent.CATEGORY_HOME) && mHomeScreen != null) {
@@ -547,11 +600,13 @@ public class MainActivity extends Activity implements MediaBridge.Listener, Call
         mMediaScreen = buildMediaScreen();
         mPhoneScreen = buildPhoneScreen();
         mSettingsScreen = buildSettingsScreen();
+        mExtAppsScreen = buildExtAppsScreen();
 
         root.addView(mHomeScreen, matchMatch());
         root.addView(mMediaScreen, matchMatch());
         root.addView(mPhoneScreen, matchMatch());
         root.addView(mSettingsScreen, matchMatch());
+        root.addView(mExtAppsScreen, matchMatch());
 
         // Floating active-call banner at top center
         mActiveCallBanner = new LinearLayout(this);
@@ -587,9 +642,9 @@ public class MainActivity extends Activity implements MediaBridge.Listener, Call
         screen.setOrientation(LinearLayout.VERTICAL);
         screen.setPadding(0, dp(8), 0, dp(10));
 
-        // Top Bar (matches ref img 1, 6, 7)
+        // Top Bar (matched 1:1 to Hyundai ccNC D-systemoverview_home_main.png)
         FrameLayout top = new FrameLayout(this);
-        top.setPadding(dp(16), 0, dp(18), 0);
+        top.setPadding(dp(24), 0, dp(24), 0);
 
         LinearLayout left = new LinearLayout(this);
         left.setOrientation(LinearLayout.HORIZONTAL);
@@ -605,9 +660,9 @@ public class MainActivity extends Activity implements MediaBridge.Listener, Call
         mHomeDriverView = new TextView(this);
         mHomeDriverView.setText(HeadunitPrefs.getDriverName(this));
         mHomeDriverView.setTextColor(getColor(R.color.text_primary));
-        mHomeDriverView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
+        mHomeDriverView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 22);
         LinearLayout.LayoutParams drLp = wrap();
-        drLp.leftMargin = dp(10);
+        drLp.leftMargin = dp(12);
         left.addView(mHomeDriverView, drLp);
         top.addView(left, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.START | Gravity.CENTER_VERTICAL));
@@ -642,7 +697,7 @@ public class MainActivity extends Activity implements MediaBridge.Listener, Call
         ctLp.rightMargin = dp(12);
         right.addView(mHomeCodecTiny, ctLp);
 
-        TextView[] clk = makeClockViews(26, 12);
+        TextView[] clk = makeClockViews(30, 14);
         mHomeClockTime = clk[0];
         mHomeClockAmPm = clk[1];
         right.addView(clk[0], wrap());
@@ -654,7 +709,7 @@ public class MainActivity extends Activity implements MediaBridge.Listener, Call
         top.addView(right, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.END | Gravity.CENTER_VERTICAL));
 
-        screen.addView(top, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(42)));
+        screen.addView(top, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)));
 
         // Horizontal Paged Carousel (snaps strictly 1 page per swipe, ccNC style)
         mCarousel = new CcncPagerScrollView(this);
@@ -668,7 +723,7 @@ public class MainActivity extends Activity implements MediaBridge.Listener, Call
 
         mHomePageRow = new LinearLayout(this);
         mHomePageRow.setOrientation(LinearLayout.HORIZONTAL);
-        mHomePageRow.setPadding(dp(14), 0, dp(14), 0);
+        mHomePageRow.setPadding(dp(24), 0, dp(24), 0);
         mHomePageRow.addView(buildHomeMapCard());
         mHomePageRow.addView(buildHomeMediaCard());
         mHomePageRow.addView(buildHomePhoneCard());
@@ -798,27 +853,27 @@ public class MainActivity extends Activity implements MediaBridge.Listener, Call
         TextView title = new TextView(this);
         title.setText("지도");
         title.setTextColor(getColor(R.color.text_primary));
-        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20);
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 25);
         texts.addView(title, wrap());
 
         LinearLayout addrRow = new LinearLayout(this);
         addrRow.setOrientation(LinearLayout.HORIZONTAL);
         addrRow.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout.LayoutParams arLp = matchWrap();
-        arLp.topMargin = dp(6);
+        arLp.topMargin = dp(8);
         ImageView arrow = new ImageView(this);
         arrow.setImageResource(R.drawable.ic_ccnc_arrow);
         arrow.setColorFilter(getColor(R.color.text_secondary));
-        addrRow.addView(arrow, new LinearLayout.LayoutParams(dp(14), dp(14)));
+        addrRow.addView(arrow, new LinearLayout.LayoutParams(dp(18), dp(18)));
 
         mHomeMapAddrView = new TextView(this);
         mHomeMapAddrView.setText("터치하여 지도 앱 전체화면 열기");
         mHomeMapAddrView.setTextColor(getColor(R.color.text_secondary));
-        mHomeMapAddrView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        mHomeMapAddrView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16.5f);
         mHomeMapAddrView.setMaxLines(1);
         mHomeMapAddrView.setEllipsize(TextUtils.TruncateAt.END);
         LinearLayout.LayoutParams aLp = wrap();
-        aLp.leftMargin = dp(6);
+        aLp.leftMargin = dp(8);
         addrRow.addView(mHomeMapAddrView, aLp);
         texts.addView(addrRow, arLp);
 
@@ -828,21 +883,21 @@ public class MainActivity extends Activity implements MediaBridge.Listener, Call
 
         footer.addView(texts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        // 2 circular outline quick buttons (Locate / Fullscreen Map)
-        ImageButton locBtn = makeCcncCircleBtn(R.drawable.ic_ccnc_locate, 48, 12);
+        // 2 circular outline quick buttons (Locate / Fullscreen Map) — matched to ccNC ~60dp
+        ImageButton locBtn = makeCcncCircleBtn(R.drawable.ic_ccnc_locate, 60, 15);
         locBtn.setOnClickListener(v -> {
             if (mMapCardView != null) mMapCardView.refreshNow();
             Toast.makeText(this, "현재 위치 갱신 중...", Toast.LENGTH_SHORT).show();
         });
-        footer.addView(locBtn, new LinearLayout.LayoutParams(dp(48), dp(48)));
+        footer.addView(locBtn, new LinearLayout.LayoutParams(dp(60), dp(60)));
 
-        ImageButton fsBtn = makeCcncCircleBtn(R.drawable.ic_ccnc_fullscreen, 48, 12);
+        ImageButton fsBtn = makeCcncCircleBtn(R.drawable.ic_ccnc_fullscreen, 60, 15);
         fsBtn.setOnClickListener(v -> openMapFromCard());
-        LinearLayout.LayoutParams fsLp = new LinearLayout.LayoutParams(dp(48), dp(48));
-        fsLp.leftMargin = dp(10);
+        LinearLayout.LayoutParams fsLp = new LinearLayout.LayoutParams(dp(60), dp(60));
+        fsLp.leftMargin = dp(12);
         footer.addView(fsBtn, fsLp);
 
-        card.addView(footer, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(96)));
+        card.addView(footer, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(124)));
         return card;
     }
 
@@ -854,36 +909,36 @@ public class MainActivity extends Activity implements MediaBridge.Listener, Call
         card.setOutlineProvider(roundOutline(8));
         card.setOnClickListener(v -> showScreen(SCR_MEDIA));
 
-        // Top album art panel with subtle tinted backdrop
+        // Top album art panel: LEFT-aligned square art + horizontal ambient fade (ccNC home_main 1:1)
         mHomeMediaArtBg = new LinearLayout(this);
-        mHomeMediaArtBg.setGravity(Gravity.CENTER);
+        mHomeMediaArtBg.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
         mHomeMediaArtBg.setBackground(new GradientDrawable(
-                GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{0xFF1F2833, 0xFF0E141C}));
-        mHomeMediaArtBg.setPadding(dp(20), dp(16), dp(20), dp(12));
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                new int[]{0xFF282C2B, 0xFF15191F}));
+        mHomeMediaArtBg.setPadding(dp(20), dp(18), dp(20), dp(14));
 
         mHomeArtView = new ImageView(this);
         mHomeArtView.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        mHomeArtView.setBackground(roundRect(getColor(R.color.bg_card_alt), dp(6), getColor(R.color.stroke_subtle), 1));
+        mHomeArtView.setBackground(roundRect(getColor(R.color.bg_card_alt), dp(6), 0x18FFFFFF, 1));
         mHomeArtView.setImageResource(R.drawable.ic_launcher);
         mHomeArtView.setClipToOutline(true);
         mHomeArtView.setOutlineProvider(roundOutline(6));
-        mHomeMediaArtBg.addView(mHomeArtView, new LinearLayout.LayoutParams(dp(186), dp(186)));
+        mHomeMediaArtBg.addView(mHomeArtView, new LinearLayout.LayoutParams(dp(196), dp(196)));
         card.addView(mHomeMediaArtBg, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
-        // Footer bar matching ref image 1
+        // Footer bar matching official ccNC home_main
         LinearLayout footer = new LinearLayout(this);
         footer.setOrientation(LinearLayout.HORIZONTAL);
         footer.setGravity(Gravity.CENTER_VERTICAL);
         footer.setBackgroundColor(getColor(R.color.bg_card_footer));
-        footer.setPadding(dp(16), dp(12), dp(12), dp(12));
+        footer.setPadding(dp(18), dp(14), dp(14), dp(14));
 
         LinearLayout texts = new LinearLayout(this);
         texts.setOrientation(LinearLayout.VERTICAL);
         mHomeMediaTitle = new TextView(this);
         mHomeMediaTitle.setText(mCurTitle);
         mHomeMediaTitle.setTextColor(getColor(R.color.text_primary));
-        mHomeMediaTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16.5f);
+        mHomeMediaTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 23f);
         mHomeMediaTitle.setIncludeFontPadding(false);
         mHomeMediaTitle.setMaxLines(1);
         mHomeMediaTitle.setEllipsize(TextUtils.TruncateAt.END);
@@ -892,29 +947,29 @@ public class MainActivity extends Activity implements MediaBridge.Listener, Call
         mHomeMediaArtist = new TextView(this);
         mHomeMediaArtist.setText(mCurArtist);
         mHomeMediaArtist.setTextColor(getColor(R.color.text_secondary));
-        mHomeMediaArtist.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        mHomeMediaArtist.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16.5f);
         mHomeMediaArtist.setIncludeFontPadding(false);
         mHomeMediaArtist.setMaxLines(1);
         mHomeMediaArtist.setEllipsize(TextUtils.TruncateAt.END);
         LinearLayout.LayoutParams haLp = matchWrap();
-        haLp.topMargin = dp(6);
+        haLp.topMargin = dp(8);
         texts.addView(mHomeMediaArtist, haLp);
 
         footer.addView(texts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        mHomePlayBtn = makeCcncCircleBtn(R.drawable.ic_play, 46, 12);
+        mHomePlayBtn = makeCcncCircleBtn(R.drawable.ic_play, 58, 15);
         mHomePlayBtn.setOnClickListener(v -> mMediaBridge.playPause());
-        LinearLayout.LayoutParams hpLp = new LinearLayout.LayoutParams(dp(46), dp(46));
-        hpLp.leftMargin = dp(8);
+        LinearLayout.LayoutParams hpLp = new LinearLayout.LayoutParams(dp(58), dp(58));
+        hpLp.leftMargin = dp(10);
         footer.addView(mHomePlayBtn, hpLp);
 
-        ImageButton openMediaBtn = makeCcncCircleBtn(R.drawable.ic_ccnc_media_box, 46, 11);
+        ImageButton openMediaBtn = makeCcncCircleBtn(R.drawable.ic_ccnc_media_box, 58, 14);
         openMediaBtn.setOnClickListener(v -> showScreen(SCR_MEDIA));
-        LinearLayout.LayoutParams omLp = new LinearLayout.LayoutParams(dp(46), dp(46));
-        omLp.leftMargin = dp(8);
+        LinearLayout.LayoutParams omLp = new LinearLayout.LayoutParams(dp(58), dp(58));
+        omLp.leftMargin = dp(10);
         footer.addView(openMediaBtn, omLp);
 
-        card.addView(footer, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(96)));
+        card.addView(footer, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(124)));
         return card;
     }
 
@@ -931,24 +986,22 @@ public class MainActivity extends Activity implements MediaBridge.Listener, Call
 
         LinearLayout center = new LinearLayout(this);
         center.setGravity(Gravity.CENTER);
-        center.setBackground(new GradientDrawable(
-                GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{0xFF131D26, 0xFF0E141C}));
+        center.setBackgroundColor(0xFF131720);
         ImageView iv = new ImageView(this);
         iv.setImageResource(R.drawable.ic_ccnc_phone_outline);
-        center.addView(iv, new LinearLayout.LayoutParams(dp(64), dp(64)));
+        center.addView(iv, new LinearLayout.LayoutParams(dp(84), dp(84)));
         card.addView(center, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
         LinearLayout footer = new LinearLayout(this);
         footer.setGravity(Gravity.CENTER_VERTICAL);
         footer.setBackgroundColor(getColor(R.color.bg_card_footer));
-        footer.setPadding(dp(18), dp(12), dp(14), dp(12));
+        footer.setPadding(dp(18), dp(14), dp(14), dp(14));
         TextView lbl = new TextView(this);
         lbl.setText("전화");
         lbl.setTextColor(getColor(R.color.text_primary));
-        lbl.setTextSize(TypedValue.COMPLEX_UNIT_SP, 19);
+        lbl.setTextSize(TypedValue.COMPLEX_UNIT_SP, 24);
         footer.addView(lbl, wrap());
-        card.addView(footer, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(96)));
+        card.addView(footer, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(124)));
         return card;
     }
 
@@ -976,21 +1029,22 @@ public class MainActivity extends Activity implements MediaBridge.Listener, Call
         cards.add(makeCcncAppCard(R.drawable.ic_ccnc_settings_outline, "설정", null, CARD_TINTS[idx++ % CARD_TINTS.length],
                 () -> {
                     showScreen(SCR_SETTINGS);
-                    selectSettingsTab(SET_TAB_CODEC);
+                    selectSettingsTab(SET_TAB_NAV);
                 }));
 
-        // Installed launchable Android apps
-        for (HeadunitPrefs.AppEntry entry : mInstalledApps) {
-            cards.add(makeCcncAppCard(0, entry.label, entry, CARD_TINTS[idx++ % CARD_TINTS.length],
-                    () -> launchExternalApp(entry)));
-        }
+        // Group all normal installed Android apps under the dedicated "외부앱" page
+        cards.add(makeCcncAppCard(R.drawable.ic_ccnc_apps_grid, "외부앱", null, CARD_TINTS[idx++ % CARD_TINTS.length],
+                () -> {
+                    rebuildExtAppsGrid();
+                    showScreen(SCR_EXT_APPS);
+                }));
 
         // Group into discrete full-width pages of 6 cards each
         int perPage = 6;
         for (int start = 0; start < cards.size(); start += perPage) {
             LinearLayout page = new LinearLayout(this);
             page.setOrientation(LinearLayout.HORIZONTAL);
-            page.setPadding(dp(14), 0, dp(14), 0);
+            page.setPadding(dp(24), 0, dp(24), 0);
             int end = Math.min(cards.size(), start + perPage);
             for (int i = start; i < end; i++) {
                 page.addView(cards.get(i));
@@ -1002,6 +1056,166 @@ public class MainActivity extends Activity implements MediaBridge.Listener, Call
         if (mLastCarouselWidth > 0) {
             applyCarouselCardWidths(mLastCarouselWidth);
         }
+        rebuildExtAppsGrid();
+    }
+
+    private View buildExtAppsScreen() {
+        LinearLayout screen = new LinearLayout(this);
+        screen.setOrientation(LinearLayout.VERTICAL);
+        screen.setBackgroundColor(Color.BLACK);
+        screen.setVisibility(View.GONE);
+
+        // Top header aligned with ccNC Phone / Settings
+        FrameLayout header = new FrameLayout(this);
+        header.setPadding(dp(22), dp(6), dp(24), dp(6));
+
+        LinearLayout hLeft = new LinearLayout(this);
+        hLeft.setOrientation(LinearLayout.HORIZONTAL);
+        hLeft.setGravity(Gravity.CENTER_VERTICAL);
+
+        ImageButton backBtn = makeBareIconBtn(R.drawable.ic_ccnc_back, 6, 6);
+        backBtn.setOnClickListener(v -> {
+            TouchBeep.play(this);
+            showScreen(SCR_HOME);
+        });
+        hLeft.addView(backBtn, new LinearLayout.LayoutParams(dp(34), dp(34)));
+
+        TextView title = new TextView(this);
+        title.setText("외부앱");
+        title.setTextColor(getColor(R.color.text_primary));
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 22f);
+        title.setTypeface(mLightTf);
+        LinearLayout.LayoutParams tLp = wrap();
+        tLp.leftMargin = dp(8);
+        hLeft.addView(title, tLp);
+
+        mExtAppsCountView = new TextView(this);
+        mExtAppsCountView.setTextColor(getColor(R.color.text_muted));
+        mExtAppsCountView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f);
+        mExtAppsCountView.setTypeface(mLightTf);
+        LinearLayout.LayoutParams cLp = wrap();
+        cLp.leftMargin = dp(8);
+        hLeft.addView(mExtAppsCountView, cLp);
+
+        header.addView(hLeft, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.START | Gravity.CENTER_VERTICAL));
+
+        LinearLayout clk = new LinearLayout(this);
+        clk.setOrientation(LinearLayout.HORIZONTAL);
+        clk.setGravity(Gravity.BOTTOM);
+        mExtAppsClockTime = new TextView(this);
+        mExtAppsClockTime.setTextColor(getColor(R.color.text_primary));
+        mExtAppsClockTime.setTextSize(TypedValue.COMPLEX_UNIT_SP, 28f);
+        mExtAppsClockTime.setTypeface(mLightTf);
+        mExtAppsClockTime.setFontFeatureSettings("tnum");
+        clk.addView(mExtAppsClockTime, wrap());
+        mExtAppsClockAmPm = new TextView(this);
+        mExtAppsClockAmPm.setTextColor(getColor(R.color.text_secondary));
+        mExtAppsClockAmPm.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+        mExtAppsClockAmPm.setTypeface(mLightTf);
+        LinearLayout.LayoutParams apLp = wrap();
+        apLp.leftMargin = dp(4);
+        apLp.bottomMargin = dp(4);
+        clk.addView(mExtAppsClockAmPm, apLp);
+        header.addView(clk, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.END | Gravity.CENTER_VERTICAL));
+
+        screen.addView(header, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(52)));
+
+        ScrollView sv = new ScrollView(this);
+        sv.setFillViewport(false);
+        sv.setVerticalScrollBarEnabled(true);
+        mExtAppsGrid = new LinearLayout(this);
+        mExtAppsGrid.setOrientation(LinearLayout.VERTICAL);
+        mExtAppsGrid.setPadding(dp(24), dp(10), dp(24), dp(16));
+        sv.addView(mExtAppsGrid, matchWrap());
+        screen.addView(sv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        View[] mini = new View[3];
+        screen.addView(buildCcncBottomBar(null, mini, false, 0xFF0F161E),
+                new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(52)));
+        mExtAppsMiniArt = (ImageView) mini[0];
+        mExtAppsMiniTitle = (TextView) mini[1];
+        mExtAppsMiniPlayBtn = (ImageButton) mini[2];
+
+        return screen;
+    }
+
+    private void rebuildExtAppsGrid() {
+        if (mExtAppsGrid == null) return;
+        mExtAppsGrid.removeAllViews();
+        int total = mInstalledApps.size();
+        if (mExtAppsCountView != null) {
+            mExtAppsCountView.setText(total > 0 ? ("(" + total + ")") : "");
+        }
+        if (total == 0) {
+            TextView empty = new TextView(this);
+            empty.setText("설치된 외부 앱이 없습니다.");
+            empty.setTextColor(getColor(R.color.text_muted));
+            empty.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f);
+            empty.setGravity(Gravity.CENTER);
+            empty.setPadding(0, dp(80), 0, 0);
+            mExtAppsGrid.addView(empty, matchWrap());
+            return;
+        }
+        int cols = 6;
+        int gap = dp(10);
+        int rowH = dp(160);
+        for (int start = 0; start < total; start += cols) {
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            LinearLayout.LayoutParams rLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, rowH);
+            if (start > 0) rLp.topMargin = gap;
+            for (int c = 0; c < cols; c++) {
+                int idx = start + c;
+                LinearLayout.LayoutParams itemLp = new LinearLayout.LayoutParams(
+                        0, ViewGroup.LayoutParams.MATCH_PARENT, 1f);
+                if (c < cols - 1) itemLp.rightMargin = gap;
+                if (idx < total) {
+                    final HeadunitPrefs.AppEntry entry = mInstalledApps.get(idx);
+                    View card = makeExtAppTile(entry, CARD_TINTS[idx % CARD_TINTS.length]);
+                    row.addView(card, itemLp);
+                } else {
+                    row.addView(new View(this), itemLp);
+                }
+            }
+            mExtAppsGrid.addView(row, rLp);
+        }
+    }
+
+    private View makeExtAppTile(HeadunitPrefs.AppEntry entry, int tintColor) {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setGravity(Gravity.CENTER);
+        card.setBackground(makeAppCardBg(tintColor));
+        card.setClipToOutline(true);
+        card.setOutlineProvider(roundOutline(8));
+        card.setPadding(dp(10), dp(14), dp(10), dp(12));
+        card.setOnClickListener(v -> {
+            TouchBeep.play(this);
+            launchExternalApp(entry);
+        });
+
+        ImageView iv = new ImageView(this);
+        if (entry.icon != null) {
+            iv.setImageDrawable(entry.icon);
+        }
+        iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        card.addView(iv, new LinearLayout.LayoutParams(dp(56), dp(56)));
+
+        TextView tv = new TextView(this);
+        tv.setText(entry.label);
+        tv.setTextColor(getColor(R.color.text_primary));
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f);
+        tv.setTypeface(mLightTf);
+        tv.setSingleLine(true);
+        tv.setEllipsize(TextUtils.TruncateAt.END);
+        tv.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams tLp = matchWrap();
+        tLp.topMargin = dp(12);
+        card.addView(tv, tLp);
+        return card;
     }
 
     private View makeCcncAppCard(int vecRes, String label, HeadunitPrefs.AppEntry app, int tintColor, Runnable onClick) {
@@ -1042,23 +1256,24 @@ public class MainActivity extends Activity implements MediaBridge.Listener, Call
     }
 
     private void applyCarouselCardWidths(int viewportW) {
-        int pad = dp(14);
+        int pad = dp(24);
         int gap = dp(10);
         int usable = Math.max(dp(400), viewportW - pad * 2);
 
-        // Page 0: exact full viewport width (Map ~46%, Media ~31.5%, Phone ~22.5%)
+        // Page 0: matched 1:1 to official Hyundai ccNC D-systemoverview_home_main.png
+        // (Map ~49.5%, Media ~33.5%, Phone ~17%)
         mHomePageRow.setLayoutParams(new LinearLayout.LayoutParams(
                 viewportW, ViewGroup.LayoutParams.MATCH_PARENT));
-        int mapW = Math.round(usable * 0.46f);
-        int medW = Math.round(usable * 0.315f);
+        int mapW = Math.round(usable * 0.495f);
+        int medW = Math.round(usable * 0.335f);
         int phW = Math.max(dp(140), usable - mapW - medW - gap * 2);
 
         setCardLp(mHomePageRow.getChildAt(0), mapW, gap);
         setCardLp(mHomePageRow.getChildAt(1), medW, gap);
         setCardLp(mHomePageRow.getChildAt(2), phW, 0);
 
-        // Resize square album art inside home media card to match width/height gracefully
-        int artSize = Math.min(medW - dp(40), dp(192));
+        // Resize left-aligned square album art inside home media card gracefully
+        int artSize = Math.min(medW - dp(40), dp(224));
         if (mHomeArtView != null && artSize > dp(90)) {
             mHomeArtView.getLayoutParams().width = artSize;
             mHomeArtView.getLayoutParams().height = artSize;
@@ -1259,7 +1474,8 @@ public class MainActivity extends Activity implements MediaBridge.Listener, Call
 
         // --- TOP HEADER: [Q] 블루투스 오디오 [⇄]   |   재생 목록   라이브러리   |   12:00 AM ---
         FrameLayout header = new FrameLayout(this);
-        header.setPadding(dp(20), dp(10), dp(22), dp(8));
+        header.setBackgroundColor(0x30101822);
+        header.setPadding(dp(22), dp(8), dp(24), 0);
 
         LinearLayout hdrLeft = new LinearLayout(this);
         hdrLeft.setOrientation(LinearLayout.HORIZONTAL);
@@ -1276,7 +1492,7 @@ public class MainActivity extends Activity implements MediaBridge.Listener, Call
         mMediaHeaderSourceView = new TextView(this);
         mMediaHeaderSourceView.setText("블루투스 오디오");
         mMediaHeaderSourceView.setTextColor(0xFFDDE5EE);
-        mMediaHeaderSourceView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f);
+        mMediaHeaderSourceView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 19.5f);
         mMediaHeaderSourceView.setTypeface(mLightTf);
         LinearLayout.LayoutParams hsLp = wrap();
         hsLp.leftMargin = dp(10);
@@ -1299,40 +1515,56 @@ public class MainActivity extends Activity implements MediaBridge.Listener, Call
         header.addView(hdrLeft, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.START | Gravity.CENTER_VERTICAL));
 
-        // Center tabs: 재생 목록 | 라이브러리
+        // Center tabs: 재생 목록 | 라이브러리 with ccNC cyan bottom underline indicator
         LinearLayout hdrTabs = new LinearLayout(this);
         hdrTabs.setOrientation(LinearLayout.HORIZONTAL);
-        hdrTabs.setGravity(Gravity.CENTER);
+        hdrTabs.setGravity(Gravity.CENTER_HORIZONTAL | Gravity.BOTTOM);
+
+        LinearLayout qWrap = new LinearLayout(this);
+        qWrap.setOrientation(LinearLayout.VERTICAL);
+        qWrap.setGravity(Gravity.CENTER_HORIZONTAL);
         mMediaTabQueue = new TextView(this);
         mMediaTabQueue.setText("재생 목록");
-        mMediaTabQueue.setTextColor(0xFF40A4BC);
-        mMediaTabQueue.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+        mMediaTabQueue.setTextColor(0xFF32AFDC);
+        mMediaTabQueue.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f);
         mMediaTabQueue.setTypeface(mLightTf);
-        mMediaTabQueue.setPadding(dp(14), dp(4), dp(14), dp(4));
-        mMediaTabQueue.setOnClickListener(v -> {
+        mMediaTabQueue.setPadding(dp(16), dp(6), dp(16), dp(10));
+        mMediaTabQueueInd = new View(this);
+        mMediaTabQueueInd.setBackgroundColor(0xFF32AFDC);
+        qWrap.addView(mMediaTabQueue, wrap());
+        qWrap.addView(mMediaTabQueueInd, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(2)));
+        qWrap.setOnClickListener(v -> {
             TouchBeep.play(this);
             toggleMediaQueueDrawer(1);
         });
-        hdrTabs.addView(mMediaTabQueue, wrap());
+        hdrTabs.addView(qWrap, wrap());
 
+        LinearLayout lWrap = new LinearLayout(this);
+        lWrap.setOrientation(LinearLayout.VERTICAL);
+        lWrap.setGravity(Gravity.CENTER_HORIZONTAL);
         mMediaTabLib = new TextView(this);
         mMediaTabLib.setText("라이브러리");
         mMediaTabLib.setTextColor(0xFF8C99A8);
-        mMediaTabLib.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+        mMediaTabLib.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f);
         mMediaTabLib.setTypeface(mLightTf);
-        mMediaTabLib.setPadding(dp(14), dp(4), dp(14), dp(4));
-        mMediaTabLib.setOnClickListener(v -> {
+        mMediaTabLib.setPadding(dp(16), dp(6), dp(16), dp(10));
+        mMediaTabLibInd = new View(this);
+        mMediaTabLibInd.setBackgroundColor(0xFF32AFDC);
+        mMediaTabLibInd.setVisibility(View.INVISIBLE);
+        lWrap.addView(mMediaTabLib, wrap());
+        lWrap.addView(mMediaTabLibInd, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(2)));
+        lWrap.setOnClickListener(v -> {
             TouchBeep.play(this);
             toggleMediaQueueDrawer(2);
         });
         LinearLayout.LayoutParams mlLp = wrap();
-        mlLp.leftMargin = dp(10);
-        hdrTabs.addView(mMediaTabLib, mlLp);
+        mlLp.leftMargin = dp(8);
+        hdrTabs.addView(lWrap, mlLp);
         header.addView(hdrTabs, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.CENTER_HORIZONTAL | Gravity.BOTTOM));
 
         // Right clock
-        TextView[] clk = makeClockViews(22, 11);
+        TextView[] clk = makeClockViews(28, 13);
         mMediaClockTime = clk[0];
         mMediaClockAmPm = clk[1];
         LinearLayout clkRow = new LinearLayout(this);
@@ -1352,14 +1584,14 @@ public class MainActivity extends Activity implements MediaBridge.Listener, Call
         hdrLine.setBackgroundColor(0x18FFFFFF);
         screen.addView(hdrLine, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)));
 
-        // --- BODY (Two-column open canvas + optional slide-over queue/library drawer) ---
+        // --- BODY (1:1 geometric proportions matched to official D-media_bluetooth_audio.png) ---
         FrameLayout bodyStack = new FrameLayout(this);
         LinearLayout body = new LinearLayout(this);
         body.setOrientation(LinearLayout.HORIZONTAL);
         body.setGravity(Gravity.CENTER_VERTICAL);
-        body.setPadding(dp(24), dp(18), dp(28), dp(16));
+        body.setPadding(dp(34), dp(14), dp(50), dp(16));
 
-        // LEFT COLUMN (~65%)
+        // LEFT COLUMN: wraps its vertical height tightly so top/bottom align with 316dp album art
         LinearLayout left = new LinearLayout(this);
         left.setOrientation(LinearLayout.VERTICAL);
 
@@ -1375,27 +1607,29 @@ public class MainActivity extends Activity implements MediaBridge.Listener, Call
         ImageView chIv = new ImageView(this);
         chIv.setImageResource(R.drawable.ic_ccnc_chevron_down);
         chIv.setColorFilter(0xFFDCE4EC);
-        srcRow.addView(chIv, new LinearLayout.LayoutParams(dp(16), dp(16)));
+        srcRow.addView(chIv, new LinearLayout.LayoutParams(dp(18), dp(18)));
         mMediaSourceNameView = new TextView(this);
         mMediaSourceNameView.setText("블루투스 오디오");
-        mMediaSourceNameView.setTextColor(0xFFBAC6D2);
-        mMediaSourceNameView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
+        mMediaSourceNameView.setTextColor(0xFFCED8E2);
+        mMediaSourceNameView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18.5f);
         mMediaSourceNameView.setTypeface(mLightTf);
+        mMediaSourceNameView.setIncludeFontPadding(false);
         LinearLayout.LayoutParams snLp = wrap();
-        snLp.leftMargin = dp(10);
+        snLp.leftMargin = dp(14);
         srcRow.addView(mMediaSourceNameView, snLp);
         left.addView(srcRow, matchWrap());
 
         // Phone Name
         mMediaPhoneNameView = new TextView(this);
         mMediaPhoneNameView.setText(firstBondedName());
-        mMediaPhoneNameView.setTextColor(0xFF9AA7B4);
-        mMediaPhoneNameView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+        mMediaPhoneNameView.setTextColor(0xFFA0ACB8);
+        mMediaPhoneNameView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17.5f);
         mMediaPhoneNameView.setTypeface(mLightTf);
+        mMediaPhoneNameView.setIncludeFontPadding(false);
         mMediaPhoneNameView.setSingleLine(true);
         LinearLayout.LayoutParams pnLp = matchWrap();
-        pnLp.topMargin = dp(8);
-        pnLp.leftMargin = dp(26);
+        pnLp.topMargin = dp(12);
+        pnLp.leftMargin = dp(32);
         left.addView(mMediaPhoneNameView, pnLp);
 
         // Title row + ⑥ track index (♪ 1/6)
@@ -1404,13 +1638,14 @@ public class MainActivity extends Activity implements MediaBridge.Listener, Call
         titleRow.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout.LayoutParams trwLp = matchWrap();
         trwLp.topMargin = dp(12);
-        trwLp.leftMargin = dp(26);
+        trwLp.leftMargin = dp(32);
 
         mTitleView = new TextView(this);
         mTitleView.setText("타이틀 정보 없음");
-        mTitleView.setTextColor(0xFFD8E1E9);
-        mTitleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 27f);
+        mTitleView.setTextColor(0xFFE2E9F0);
+        mTitleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 42f);
         mTitleView.setTypeface(mLightTf);
+        mTitleView.setIncludeFontPadding(false);
         mTitleView.setMaxLines(1);
         mTitleView.setEllipsize(TextUtils.TruncateAt.END);
         titleRow.addView(mTitleView, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
@@ -1420,129 +1655,132 @@ public class MainActivity extends Activity implements MediaBridge.Listener, Call
         qBadge.setGravity(Gravity.CENTER_VERTICAL);
         ImageView noteIv = new ImageView(this);
         noteIv.setImageResource(R.drawable.ic_ccnc_note);
-        qBadge.addView(noteIv, new LinearLayout.LayoutParams(dp(14), dp(14)));
+        qBadge.addView(noteIv, new LinearLayout.LayoutParams(dp(18), dp(18)));
         mMediaQueueCountView = new TextView(this);
         mMediaQueueCountView.setText("");
-        mMediaQueueCountView.setTextColor(0xFF8E9BA8);
-        mMediaQueueCountView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+        mMediaQueueCountView.setTextColor(0xFF98A5B2);
+        mMediaQueueCountView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16.5f);
         mMediaQueueCountView.setTypeface(mLightTf);
         mMediaQueueCountView.setFontFeatureSettings("tnum");
         LinearLayout.LayoutParams qcvLp = wrap();
-        qcvLp.leftMargin = dp(4);
+        qcvLp.leftMargin = dp(5);
         qBadge.addView(mMediaQueueCountView, qcvLp);
         qBadge.setVisibility(View.GONE);
         mMediaQueueCountRow = qBadge;
         LinearLayout.LayoutParams qbLp = wrap();
-        qbLp.leftMargin = dp(12);
+        qbLp.leftMargin = dp(14);
         titleRow.addView(qBadge, qbLp);
         left.addView(titleRow, trwLp);
 
         // Artist
         mArtistView = new TextView(this);
         mArtistView.setText("아티스트 정보 없음");
-        mArtistView.setTextColor(0xFF9AA7B4);
-        mArtistView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
+        mArtistView.setTextColor(0xFFB0BCC8);
+        mArtistView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 21f);
         mArtistView.setTypeface(mLightTf);
+        mArtistView.setIncludeFontPadding(false);
         mArtistView.setMaxLines(1);
         mArtistView.setEllipsize(TextUtils.TruncateAt.END);
         LinearLayout.LayoutParams arLp = matchWrap();
         arLp.topMargin = dp(10);
-        arLp.leftMargin = dp(26);
+        arLp.leftMargin = dp(32);
         left.addView(mArtistView, arLp);
 
         // Album
         mAlbumView = new TextView(this);
         mAlbumView.setText("앨범 정보 없음");
-        mAlbumView.setTextColor(0xFF6B7886);
-        mAlbumView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        mAlbumView.setTextColor(0xFF748290);
+        mAlbumView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17.5f);
         mAlbumView.setTypeface(mLightTf);
+        mAlbumView.setIncludeFontPadding(false);
         mAlbumView.setMaxLines(1);
         mAlbumView.setEllipsize(TextUtils.TruncateAt.END);
         LinearLayout.LayoutParams alLp = matchWrap();
-        alLp.topMargin = dp(5);
-        alLp.leftMargin = dp(26);
+        alLp.topMargin = dp(6);
+        alLp.leftMargin = dp(32);
         left.addView(mAlbumView, alLp);
 
-        left.addView(new View(this), new LinearLayout.LayoutParams(1, 0, 1f));
-
-        // ② ③ ④ Flat playback controls + ⑦ queue list icon
+        // ② ③ ④ Large chunky ccNC playback controls + ⑦ queue list icon (NO dead vertical void)
         LinearLayout ctrlRow = new LinearLayout(this);
         ctrlRow.setOrientation(LinearLayout.HORIZONTAL);
         ctrlRow.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout.LayoutParams crLp = matchWrap();
-        crLp.leftMargin = dp(16);
-        crLp.bottomMargin = dp(18);
+        crLp.topMargin = dp(26);
+        crLp.leftMargin = dp(24);
+        crLp.bottomMargin = dp(20);
 
-        ImageButton prevBtn = makeFlatMediaIcon(R.drawable.ic_prev, 0xFFB8C2CC, 6);
+        ImageButton prevBtn = makeFlatMediaIcon(R.drawable.ic_prev, 0xFFC2CCD6, 5);
         prevBtn.setOnClickListener(v -> {
             TouchBeep.play(this);
             mMediaBridge.previous();
         });
-        ctrlRow.addView(prevBtn, new LinearLayout.LayoutParams(dp(48), dp(48)));
+        ctrlRow.addView(prevBtn, new LinearLayout.LayoutParams(dp(60), dp(60)));
 
-        mPlayPauseBtn = makeFlatMediaIcon(R.drawable.ic_play, 0xFFC8D2DC, 5);
+        mPlayPauseBtn = makeFlatMediaIcon(R.drawable.ic_play, 0xFFD0D9E2, 4);
         mPlayPauseBtn.setOnClickListener(v -> {
             TouchBeep.play(this);
             mMediaBridge.playPause();
         });
-        LinearLayout.LayoutParams ppLp = new LinearLayout.LayoutParams(dp(50), dp(50));
-        ppLp.leftMargin = dp(20);
-        ppLp.rightMargin = dp(20);
+        LinearLayout.LayoutParams ppLp = new LinearLayout.LayoutParams(dp(64), dp(64));
+        ppLp.leftMargin = dp(26);
+        ppLp.rightMargin = dp(26);
         ctrlRow.addView(mPlayPauseBtn, ppLp);
 
-        ImageButton nextBtn = makeFlatMediaIcon(R.drawable.ic_next, 0xFFB8C2CC, 6);
+        ImageButton nextBtn = makeFlatMediaIcon(R.drawable.ic_next, 0xFFC2CCD6, 5);
         nextBtn.setOnClickListener(v -> {
             TouchBeep.play(this);
             mMediaBridge.next();
         });
-        ctrlRow.addView(nextBtn, new LinearLayout.LayoutParams(dp(48), dp(48)));
+        ctrlRow.addView(nextBtn, new LinearLayout.LayoutParams(dp(60), dp(60)));
 
         ctrlRow.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1f));
 
-        ImageButton qBtn = makeFlatMediaIcon(R.drawable.ic_ccnc_queue, 0xFFB8C2CC, 8);
+        ImageButton qBtn = makeFlatMediaIcon(R.drawable.ic_ccnc_queue, 0xFFC2CCD6, 6);
         qBtn.setOnClickListener(v -> {
             TouchBeep.play(this);
             toggleMediaQueueDrawer(1);
         });
-        ctrlRow.addView(qBtn, new LinearLayout.LayoutParams(dp(44), dp(44)));
+        ctrlRow.addView(qBtn, new LinearLayout.LayoutParams(dp(54), dp(54)));
         left.addView(ctrlRow, crLp);
 
-        // ⑤ Champagne-gold thin progress bar + M:SS timestamps
+        // ⑤ Champagne-gold progress bar + M:SS timestamps
         mProgressBar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         mProgressBar.setMax(1000);
         mProgressBar.setProgressDrawable(getDrawable(R.drawable.bg_ccnc_media_progress));
-        LinearLayout.LayoutParams pbLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(3));
-        pbLp.leftMargin = dp(26);
+        LinearLayout.LayoutParams pbLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(4));
+        pbLp.leftMargin = dp(32);
         left.addView(mProgressBar, pbLp);
 
         LinearLayout timeRow = new LinearLayout(this);
         timeRow.setOrientation(LinearLayout.HORIZONTAL);
         LinearLayout.LayoutParams tmLp = matchWrap();
-        tmLp.topMargin = dp(7);
-        tmLp.leftMargin = dp(26);
+        tmLp.topMargin = dp(8);
+        tmLp.leftMargin = dp(32);
         mPosView = new TextView(this);
         mPosView.setText("0:00");
-        mPosView.setTextColor(0xFF8C99A7);
-        mPosView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+        mPosView.setTextColor(0xFF98A5B2);
+        mPosView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f);
         mPosView.setTypeface(mLightTf);
         mPosView.setFontFeatureSettings("tnum");
+        mPosView.setIncludeFontPadding(false);
         timeRow.addView(mPosView, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         mDurView = new TextView(this);
         mDurView.setText("0:00");
-        mDurView.setTextColor(0xFF7B8896);
-        mDurView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+        mDurView.setTextColor(0xFF84919F);
+        mDurView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f);
         mDurView.setTypeface(mLightTf);
         mDurView.setFontFeatureSettings("tnum");
+        mDurView.setIncludeFontPadding(false);
         timeRow.addView(mDurView, wrap());
         left.addView(timeRow, tmLp);
 
-        body.addView(left, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+        body.addView(left, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        // RIGHT COLUMN: ⑧ Large rounded square album art / abstract ccNC placeholder
+        // RIGHT COLUMN: ⑧ Large rounded square album art matched 1:1 to D-media_bluetooth_audio.png (~316dp)
         FrameLayout artFrame = new FrameLayout(this);
         artFrame.setClipToOutline(true);
         artFrame.setOutlineProvider(roundOutline(12));
-        artFrame.setBackground(roundRect(0xFF28323E, dp(12), 0x26FFFFFF, 1));
+        artFrame.setBackground(roundRect(0xFF28323E, dp(12), 0x16FFFFFF, 1));
 
         mMediaArtPlaceholder = new CcncMediaPlaceholderView(this, dp(12));
         artFrame.addView(mMediaArtPlaceholder, matchMatch());
@@ -1552,8 +1790,12 @@ public class MainActivity extends Activity implements MediaBridge.Listener, Call
         mArtView.setVisibility(View.GONE);
         artFrame.addView(mArtView, matchMatch());
 
-        LinearLayout.LayoutParams afLp = new LinearLayout.LayoutParams(dp(236), dp(236));
-        afLp.leftMargin = dp(42);
+        int screenHDp = Math.round(getResources().getDisplayMetrics().heightPixels
+                / getResources().getDisplayMetrics().density);
+        int artDp = Math.max(240, Math.min(316, screenHDp - 164));
+        LinearLayout.LayoutParams afLp = new LinearLayout.LayoutParams(dp(artDp), dp(artDp));
+        afLp.leftMargin = dp(52);
+        afLp.topMargin = dp(18);
         body.addView(artFrame, afLp);
 
         bodyStack.addView(body, matchMatch());
@@ -1658,7 +1900,8 @@ public class MainActivity extends Activity implements MediaBridge.Listener, Call
         screen.addView(bodyStack, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
         View[] mini = new View[3];
-        screen.addView(buildCcncBottomBar(null, mini), new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)));
+        screen.addView(buildCcncBottomBar(null, mini, false, 0xFF15202A),
+                new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(52)));
         mMediaMiniArt = (ImageView) mini[0];
         mMediaMiniTitle = (TextView) mini[1];
         mMediaMiniPlayBtn = (ImageButton) mini[2];
@@ -1690,8 +1933,10 @@ public class MainActivity extends Activity implements MediaBridge.Listener, Call
             refreshVolumeBar();
             refreshMediaQueueList();
         }
-        if (mMediaTabQueue != null) mMediaTabQueue.setTextColor(mMediaDrawerMode == 2 ? 0xFF8C99A8 : 0xFF40A4BC);
-        if (mMediaTabLib != null) mMediaTabLib.setTextColor(mMediaDrawerMode == 2 ? 0xFF40A4BC : 0xFF8C99A8);
+        if (mMediaTabQueue != null) mMediaTabQueue.setTextColor(mMediaDrawerMode == 2 ? 0xFF8C99A8 : 0xFF32AFDC);
+        if (mMediaTabLib != null) mMediaTabLib.setTextColor(mMediaDrawerMode == 2 ? 0xFF32AFDC : 0xFF8C99A8);
+        if (mMediaTabQueueInd != null) mMediaTabQueueInd.setVisibility(mMediaDrawerMode == 2 ? View.INVISIBLE : View.VISIBLE);
+        if (mMediaTabLibInd != null) mMediaTabLibInd.setVisibility(mMediaDrawerMode == 2 ? View.VISIBLE : View.INVISIBLE);
     }
 
     private void refreshMediaQueueList() {
@@ -1759,22 +2004,28 @@ public class MainActivity extends Activity implements MediaBridge.Listener, Call
     private View buildPhoneScreen() {
         LinearLayout screen = new LinearLayout(this);
         screen.setOrientation(LinearLayout.VERTICAL);
+        screen.setBackgroundColor(0xFF000000);
 
-        mPhoneDevPill = new TextView(this);
-        mPhoneDevPill.setText("연결 기기");
-        mPhoneDevPill.setTextColor(getColor(R.color.accent));
-        mPhoneDevPill.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-        mPhoneDevPill.setPadding(dp(10), dp(4), dp(10), dp(4));
-        mPhoneDevPill.setBackground(roundRect(getColor(R.color.accent_soft), dp(999), getColor(R.color.stroke_subtle), 1));
-        mPhoneDevPill.setOnClickListener(v -> {
+        // Official ccNC D-phone_keypad_main.png item ①: circular device-switch icon next to 전화
+        FrameLayout phoneSwitchBtn = new FrameLayout(this);
+        phoneSwitchBtn.setBackground(roundRect(0x286D8094, dp(17), 0x22FFFFFF, 1));
+        ImageView pswIv = new ImageView(this);
+        pswIv.setImageResource(R.drawable.ic_ccnc_device_switch);
+        pswIv.setColorFilter(0xFFDCE4EC);
+        phoneSwitchBtn.addView(pswIv, new FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER));
+        phoneSwitchBtn.setOnClickListener(v -> {
+            TouchBeep.play(this);
             showScreen(SCR_SETTINGS);
             selectSettingsTab(SET_TAB_DEVICES);
         });
+        phoneSwitchBtn.setLayoutParams(new LinearLayout.LayoutParams(dp(34), dp(34)));
+        mPhoneDevPill = new TextView(this);
+        mPhoneDevPill.setVisibility(View.GONE);
 
-        TextView[] clk = makeClockViews(22, 11);
+        TextView[] clk = makeClockViews(28, 13);
         mPhoneClockTime = clk[0];
         mPhoneClockAmPm = clk[1];
-        screen.addView(buildSubHeader("전화", clk[0], clk[1], mPhoneDevPill));
+        screen.addView(buildSubHeader("전화", clk[0], clk[1], phoneSwitchBtn));
 
         // Middle Area: Left/Center Dynamic + Right Wireframe Phone Panel
         LinearLayout body = new LinearLayout(this);
@@ -1811,11 +2062,11 @@ public class MainActivity extends Activity implements MediaBridge.Listener, Call
 
         screen.addView(body, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
-        // Center bottom pill tabs (통화기록 / 주소록 / 키패드) matching ref image 4 & 5!
+        // Center bottom pill tabs (통화기록 / 주소록 / 키패드) matching official D-phone_keypad_main.png
         LinearLayout phoneTabs = new LinearLayout(this);
         phoneTabs.setOrientation(LinearLayout.HORIZONTAL);
         phoneTabs.setGravity(Gravity.CENTER);
-        phoneTabs.setBackground(roundRect(0xFF131921, dp(999), 0x22FFFFFF, 1));
+        phoneTabs.setBackground(roundRect(0xFF1E262E, dp(999), Color.TRANSPARENT, 0));
         phoneTabs.setPadding(dp(4), dp(3), dp(4), dp(3));
 
         mPhoneNavRecents = makeBottomTabPill(R.drawable.ic_ccnc_recents, () -> selectPhoneTab(PHONE_TAB_RECENTS));
@@ -1826,7 +2077,8 @@ public class MainActivity extends Activity implements MediaBridge.Listener, Call
         phoneTabs.addView(mPhoneNavKeypad, marginLeft(dp(4)));
 
         View[] mini = new View[3];
-        screen.addView(buildCcncBottomBar(phoneTabs, mini), new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)));
+        screen.addView(buildCcncBottomBar(phoneTabs, mini, false, 0xFF0F161E),
+                new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(52)));
         mPhoneMiniArt = (ImageView) mini[0];
         mPhoneMiniTitle = (TextView) mini[1];
         mPhoneMiniPlayBtn = (ImageButton) mini[2];
@@ -1858,18 +2110,20 @@ public class MainActivity extends Activity implements MediaBridge.Listener, Call
             LinearLayout cell = new LinearLayout(this);
             cell.setOrientation(LinearLayout.VERTICAL);
             cell.setGravity(Gravity.CENTER);
-            cell.setBackground(roundRect(0xFF10161E, 0, 0x1EFFFFFF, 1));
+            cell.setBackground(roundRect(0xFF13161B, 0, 0x20FFFFFF, 1));
             TextView num = new TextView(this);
             num.setText(k[0]);
             num.setTextColor(getColor(R.color.text_primary));
-            num.setTextSize(TypedValue.COMPLEX_UNIT_SP, 21);
+            num.setTextSize(TypedValue.COMPLEX_UNIT_SP, 33);
             num.setTypeface(mLightTf);
+            num.setIncludeFontPadding(false);
             cell.addView(num, wrap());
             if (!k[1].isEmpty()) {
                 TextView sub = new TextView(this);
                 sub.setText(k[1]);
-                sub.setTextColor(getColor(R.color.text_muted));
-                sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10);
+                sub.setTextColor(getColor(R.color.text_secondary));
+                sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+                sub.setIncludeFontPadding(false);
                 cell.addView(sub, wrap());
             }
             final String digit = k[0];
@@ -1930,7 +2184,7 @@ public class MainActivity extends Activity implements MediaBridge.Listener, Call
         mDialNumberView.setHint("전화번호 입력");
         mDialNumberView.setHintTextColor(getColor(R.color.text_muted));
         mDialNumberView.setTextColor(getColor(R.color.text_primary));
-        mDialNumberView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 26);
+        mDialNumberView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 32);
         mDialNumberView.setTypeface(mLightTf);
         mDialNumberView.setMaxLines(1);
         mDialNumberView.setEllipsize(TextUtils.TruncateAt.START);
@@ -2068,8 +2322,9 @@ public class MainActivity extends Activity implements MediaBridge.Listener, Call
     private View buildSettingsScreen() {
         LinearLayout screen = new LinearLayout(this);
         screen.setOrientation(LinearLayout.VERTICAL);
+        screen.setBackgroundColor(0xFF000000);
 
-        TextView[] clk = makeClockViews(22, 11);
+        TextView[] clk = makeClockViews(28, 13);
         mSetClockTime = clk[0];
         mSetClockAmPm = clk[1];
         View hdr = buildSubHeader("기기 연결", clk[0], clk[1], null);
@@ -2080,27 +2335,31 @@ public class MainActivity extends Activity implements MediaBridge.Listener, Call
         body.setOrientation(LinearLayout.HORIZONTAL);
         body.setPadding(dp(0), dp(6), dp(14), dp(8));
 
-        // Left Sidebar matching ref image 3
+        // Left Sidebar aligned flush with 306dp bottom-left dock pill (7 organized ccNC tabs, all visible without scroll)
         LinearLayout sidebar = new LinearLayout(this);
         sidebar.setOrientation(LinearLayout.VERTICAL);
-        String[] navLabels = {"기기 연결", "오디오 코덱", "자동 연결", "화면 · 지도", "진단 · 업데이트"};
+        String[] navLabels = {"기기 연결", "내비게이션", "디스플레이", "사운드", "자동 연결", "블루투스 정보", "시스템 · 진단"};
         for (int i = 0; i < navLabels.length; i++) {
             final int idx = i;
             LinearLayout row = new LinearLayout(this);
             row.setOrientation(LinearLayout.HORIZONTAL);
             row.setGravity(Gravity.CENTER_VERTICAL);
-            row.setPadding(0, dp(14), dp(12), dp(14));
-            row.setOnClickListener(v -> selectSettingsTab(idx));
+            row.setPadding(0, dp(10), dp(14), dp(10));
+            row.setOnClickListener(v -> {
+                TouchBeep.play(this);
+                selectSettingsTab(idx);
+            });
 
             View bar = new View(this);
-            bar.setBackgroundColor(getColor(R.color.accent));
-            row.addView(bar, new LinearLayout.LayoutParams(dp(3), dp(24)));
+            bar.setBackgroundColor(0xFF32AFDC);
+            row.addView(bar, new LinearLayout.LayoutParams(dp(4), dp(24)));
 
             TextView tv = new TextView(this);
             tv.setText(navLabels[i]);
-            tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+            tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f);
+            tv.setTypeface(mLightTf);
             LinearLayout.LayoutParams tLp = wrap();
-            tLp.leftMargin = dp(16);
+            tLp.leftMargin = dp(24);
             row.addView(tv, tLp);
 
             mSetNavRows[i] = row;
@@ -2108,22 +2367,53 @@ public class MainActivity extends Activity implements MediaBridge.Listener, Call
             mSetNavTexts[i] = tv;
             sidebar.addView(row, matchWrap());
         }
-        body.addView(sidebar, new LinearLayout.LayoutParams(dp(168), ViewGroup.LayoutParams.MATCH_PARENT));
+        body.addView(sidebar, new LinearLayout.LayoutParams(dp(306), ViewGroup.LayoutParams.MATCH_PARENT));
+
+        View sbDiv = new View(this);
+        sbDiv.setBackgroundColor(0x22FFFFFF);
+        LinearLayout.LayoutParams sbdLp = new LinearLayout.LayoutParams(dp(1), dp(336));
+        sbdLp.topMargin = dp(8);
+        body.addView(sbDiv, sbdLp);
 
         // Right Content Stack
         FrameLayout paneStack = new FrameLayout(this);
         mSetPanes[SET_TAB_DEVICES] = buildSetDevicesPane();
-        mSetPanes[SET_TAB_CODEC] = buildSetCodecPane();
+        mSetPanes[SET_TAB_NAV] = buildSetNavPane();
+        mSetPanes[SET_TAB_DISPLAY] = buildSetDisplayPane();
+        mSetPanes[SET_TAB_SOUND] = buildSetSoundPane();
         mSetPanes[SET_TAB_AUTO] = buildSetAutoPane();
-        mSetPanes[SET_TAB_MAP] = buildSetMapPane();
+        mSetPanes[SET_TAB_BT_INFO] = buildSetBtInfoPane();
         mSetPanes[SET_TAB_DIAG] = buildSetDiagPane();
         for (View p : mSetPanes) paneStack.addView(p, matchMatch());
         body.addView(paneStack, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
 
         screen.addView(body, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
+        // Bottom dock center buttons (official ccNC items ② & ③ seated flush inside the dock gap!)
+        mSetDevicesDockBtns = new LinearLayout(this);
+        mSetDevicesDockBtns.setOrientation(LinearLayout.HORIZONTAL);
+        mSetDevicesDockBtns.setGravity(Gravity.CENTER);
+
+        Button dockAddBtn = makeBorderlessDockBtn("신규 추가");
+        dockAddBtn.setOnClickListener(v -> {
+            TouchBeep.play(this);
+            showPairingDialog();
+        });
+        mSetDevicesDockBtns.addView(dockAddBtn, new LinearLayout.LayoutParams(dp(232), dp(46)));
+
+        Button dockSysBtBtn = makeBorderlessDockBtn("시스템 BT 설정");
+        dockSysBtBtn.setOnClickListener(v -> {
+            TouchBeep.play(this);
+            startActivity(new Intent(Settings.ACTION_BLUETOOTH_SETTINGS));
+        });
+        LinearLayout.LayoutParams sbBtnLp = new LinearLayout.LayoutParams(dp(232), dp(46));
+        sbBtnLp.leftMargin = dp(12);
+        mSetDevicesDockBtns.addView(dockSysBtBtn, sbBtnLp);
+
+        // Floating split ccNC dock matching D-settings_connection_connect.png & D-settings_main.png
         View[] mini = new View[3];
-        screen.addView(buildCcncBottomBar(null, mini), new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)));
+        screen.addView(buildCcncBottomBar(mSetDevicesDockBtns, mini, true, 0xFF0F171E),
+                new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(56)));
         mSetMiniArt = (ImageView) mini[0];
         mSetMiniTitle = (TextView) mini[1];
         mSetMiniPlayBtn = (ImageButton) mini[2];
@@ -2136,37 +2426,10 @@ public class MainActivity extends Activity implements MediaBridge.Listener, Call
         LinearLayout outer = new LinearLayout(this);
         outer.setOrientation(LinearLayout.HORIZONTAL);
 
+        // Pure numbered Bluetooth device list (matches official D-settings_connection_connect.png 1:1)
         LinearLayout left = new LinearLayout(this);
         left.setOrientation(LinearLayout.VERTICAL);
-        left.setPadding(dp(10), dp(6), dp(14), dp(4));
-
-        // Local Bluetooth device name row
-        LinearLayout nameRow = new LinearLayout(this);
-        nameRow.setOrientation(LinearLayout.HORIZONTAL);
-        nameRow.setGravity(Gravity.CENTER_VERTICAL);
-        nameRow.setPadding(dp(14), dp(10), dp(10), dp(10));
-        nameRow.setBackground(roundRect(getColor(R.color.bg_card_alt), dp(8), getColor(R.color.stroke_subtle), 1));
-        LinearLayout nTexts = new LinearLayout(this);
-        nTexts.setOrientation(LinearLayout.VERTICAL);
-        TextView nLbl = new TextView(this);
-        nLbl.setText("내 블루투스 이름");
-        nLbl.setTextColor(getColor(R.color.text_muted));
-        nLbl.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
-        nTexts.addView(nLbl, wrap());
-        mLocalBtNameView = new TextView(this);
-        mLocalBtNameView.setText(getLocalBtName());
-        mLocalBtNameView.setTextColor(getColor(R.color.accent));
-        mLocalBtNameView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
-        mLocalBtNameView.setMaxLines(1);
-        mLocalBtNameView.setEllipsize(TextUtils.TruncateAt.END);
-        nTexts.addView(mLocalBtNameView, wrap());
-        nameRow.addView(nTexts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        Button renameBtn = makeFlatBtn("이름 변경", getColor(R.color.bg_button), getColor(R.color.text_primary), 12.5f);
-        renameBtn.setOnClickListener(v -> showBtNameDialog(null));
-        nameRow.addView(renameBtn, wrap());
-        LinearLayout.LayoutParams nrLp = matchWrap();
-        nrLp.bottomMargin = dp(8);
-        left.addView(nameRow, nrLp);
+        left.setPadding(dp(28), dp(14), dp(24), dp(0));
 
         ScrollView sv = new ScrollView(this);
         mBondedListBox = new LinearLayout(this);
@@ -2174,84 +2437,500 @@ public class MainActivity extends Activity implements MediaBridge.Listener, Call
         sv.addView(mBondedListBox);
         left.addView(sv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
-        LinearLayout btnBar = new LinearLayout(this);
-        btnBar.setOrientation(LinearLayout.HORIZONTAL);
-        LinearLayout.LayoutParams bbLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48));
-        bbLp.topMargin = dp(10);
+        outer.addView(left, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0.67f));
 
-        Button addBtn = makeFlatBtn("신규 추가", getColor(R.color.bg_button), getColor(R.color.text_primary), 15);
-        addBtn.setOnClickListener(v -> showPairingDialog());
-        btnBar.addView(addBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
-
-        Button sysBtBtn = makeFlatBtn("시스템 BT 설정", getColor(R.color.bg_button), getColor(R.color.text_primary), 15);
-        sysBtBtn.setOnClickListener(v -> startActivity(new Intent(Settings.ACTION_BLUETOOTH_SETTINGS)));
-        LinearLayout.LayoutParams sbLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f);
-        sbLp.leftMargin = dp(10);
-        btnBar.addView(sysBtBtn, sbLp);
-        left.addView(btnBar, bbLp);
-
-        outer.addView(left, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0.72f));
-
-        // Right hint + phone illustration (exact match to ref image 3!)
+        // Right hint + phone illustration positioned lower/closer (exact match to official screenshot)
         LinearLayout right = new LinearLayout(this);
         right.setOrientation(LinearLayout.VERTICAL);
-        right.setGravity(Gravity.CENTER_HORIZONTAL);
-        right.setPadding(dp(10), dp(16), dp(10), dp(8));
+        right.setGravity(Gravity.CENTER_HORIZONTAL | Gravity.BOTTOM);
+        right.setPadding(dp(8), dp(26), dp(8), 0);
         TextView hint = new TextView(this);
         hint.setText("새로운 블루투스 기기를 등록하거나\n등록된 기기를 연결할 수 있습니다.");
-        hint.setTextColor(getColor(R.color.text_secondary));
-        hint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        hint.setTextColor(0xFFB6C2CE);
+        hint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
+        hint.setTypeface(mLightTf);
         hint.setGravity(Gravity.CENTER);
+        hint.setLineSpacing(dp(3), 1f);
         right.addView(hint, matchWrap());
         CcncPhoneIllustrationView ill = new CcncPhoneIllustrationView(this);
-        LinearLayout.LayoutParams iLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
-        iLp.topMargin = dp(8);
+        LinearLayout.LayoutParams iLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(232));
+        iLp.topMargin = dp(4);
         right.addView(ill, iLp);
-        outer.addView(right, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0.28f));
+        outer.addView(right, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0.33f));
 
         return outer;
     }
 
-    private View buildSetCodecPane() {
+    // Dedicated "블루투스 정보" tab matching official D-settings_connection_bluetooth.png 1:1
+    private View buildSetBtInfoPane() {
+        LinearLayout outer = new LinearLayout(this);
+        outer.setOrientation(LinearLayout.HORIZONTAL);
+
+        LinearLayout left = new LinearLayout(this);
+        left.setOrientation(LinearLayout.VERTICAL);
+        left.setPadding(dp(34), dp(20), dp(28), dp(12));
+
+        LinearLayout descRow = new LinearLayout(this);
+        descRow.setOrientation(LinearLayout.HORIZONTAL);
+        descRow.setGravity(Gravity.CENTER_VERTICAL);
+        View dBar = new View(this);
+        dBar.setBackgroundColor(0x889AA8B6);
+        descRow.addView(dBar, new LinearLayout.LayoutParams(dp(1), dp(14)));
+        TextView dTv = new TextView(this);
+        dTv.setText("블루투스 기기를 등록할 때 표시되는 기기 이름을 변경합니다.");
+        dTv.setTextColor(0xFF9AA8B6);
+        dTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+        dTv.setTypeface(mLightTf);
+        LinearLayout.LayoutParams dtLp = wrap();
+        dtLp.leftMargin = dp(10);
+        descRow.addView(dTv, dtLp);
+        left.addView(descRow, matchWrap());
+
+        LinearLayout nameRow = new LinearLayout(this);
+        nameRow.setOrientation(LinearLayout.HORIZONTAL);
+        nameRow.setGravity(Gravity.CENTER_VERTICAL);
+        nameRow.setPadding(dp(4), dp(24), dp(8), dp(24));
+        nameRow.setOnClickListener(v -> {
+            TouchBeep.play(this);
+            showBtNameDialog(null);
+        });
+
+        TextView prefix = new TextView(this);
+        prefix.setText("차량 이름: ");
+        prefix.setTextColor(0xFFF0F5FA);
+        prefix.setTextSize(TypedValue.COMPLEX_UNIT_SP, 21f);
+        prefix.setTypeface(mLightTf);
+        nameRow.addView(prefix, wrap());
+
+        mLocalBtNameView = new TextView(this);
+        mLocalBtNameView.setText(getLocalBtName());
+        mLocalBtNameView.setTextColor(0xFF32AFDC);
+        mLocalBtNameView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 21f);
+        mLocalBtNameView.setTypeface(mLightTf);
+        nameRow.addView(mLocalBtNameView, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView chev = new TextView(this);
+        chev.setText("›");
+        chev.setTextColor(0xFF9AA8B6);
+        chev.setTextSize(TypedValue.COMPLEX_UNIT_SP, 26f);
+        nameRow.addView(chev, wrap());
+
+        LinearLayout.LayoutParams nrLp = matchWrap();
+        nrLp.topMargin = dp(14);
+        left.addView(nameRow, nrLp);
+
+        View line = new View(this);
+        line.setBackgroundColor(0x1EFFFFFF);
+        left.addView(line, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)));
+
+        outer.addView(left, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0.67f));
+
+        LinearLayout right = new LinearLayout(this);
+        right.setGravity(Gravity.CENTER_HORIZONTAL | Gravity.BOTTOM);
+        right.setPadding(dp(8), dp(26), dp(8), 0);
+        CcncPhoneIllustrationView ill = new CcncPhoneIllustrationView(this);
+        right.addView(ill, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(232)));
+        outer.addView(right, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0.33f));
+        return outer;
+    }
+
+    private Button makeBorderlessDockBtn(String text) {
+        Button b = new Button(this);
+        b.setText(text);
+        b.setAllCaps(false);
+        b.setTextColor(0xFFEAF0F6);
+        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16.5f);
+        b.setTypeface(mLightTf);
+        b.setBackground(roundRect(0xFF181C21, dp(6), Color.TRANSPARENT, 0));
+        b.setPadding(dp(12), 0, dp(12), 0);
+        b.setMinimumHeight(0);
+        b.setMinimumWidth(0);
+        return b;
+    }
+
+    private View buildSetSoundPane() {
+        ScrollView sv = new ScrollView(this);
+        sv.setFillViewport(true);
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
-        card.setBackgroundResource(R.drawable.bg_ccnc_card);
-        card.setPadding(dp(22), dp(20), dp(22), dp(20));
+        card.setBackgroundColor(Color.BLACK);
+        card.setPadding(dp(24), dp(12), dp(20), dp(16));
 
-        card.addView(makeSectionTitle("오디오 코덱 모드 (A2DP Sink)"), matchWrap());
+        // 1) A2DP Sink Audio Codec
+        LinearLayout codecBox = new LinearLayout(this);
+        codecBox.setOrientation(LinearLayout.VERTICAL);
+        codecBox.setPadding(dp(18), dp(16), dp(18), dp(16));
+        codecBox.setBackground(roundRect(getColor(R.color.bg_card), dp(8), Color.TRANSPARENT, 0));
+
+        codecBox.addView(makeSectionTitle("오디오 코덱 모드 (A2DP Sink)"), matchWrap());
         mCodecStatusText = new TextView(this);
         mCodecStatusText.setText("확인 중...");
         mCodecStatusText.setTextColor(getColor(R.color.text_secondary));
         mCodecStatusText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
         LinearLayout.LayoutParams csLp = matchWrap();
-        csLp.topMargin = dp(8);
-        card.addView(mCodecStatusText, csLp);
+        csLp.topMargin = dp(6);
+        codecBox.addView(mCodecStatusText, csLp);
 
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
-        LinearLayout.LayoutParams rLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(58));
-        rLp.topMargin = dp(18);
+        LinearLayout.LayoutParams rLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(52));
+        rLp.topMargin = dp(14);
 
-        mCodecAacBtn = makeFlatBtn("AAC (고음질)", getColor(R.color.accent_soft), getColor(R.color.text_primary), 16);
+        mCodecAacBtn = makeFlatBtn("AAC (고음질)", getColor(R.color.accent_soft), getColor(R.color.text_primary), 15.5f);
         mCodecAacBtn.setOnClickListener(v -> switchCodecMode("aac"));
         row.addView(mCodecAacBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
 
-        mCodecSbcBtn = makeFlatBtn("SBC (저지연)", getColor(R.color.bg_button), getColor(R.color.text_primary), 16);
+        mCodecSbcBtn = makeFlatBtn("SBC (저지연)", getColor(R.color.bg_button), getColor(R.color.text_primary), 15.5f);
         mCodecSbcBtn.setOnClickListener(v -> switchCodecMode("sbc"));
         LinearLayout.LayoutParams sbcLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f);
         sbcLp.leftMargin = dp(12);
         row.addView(mCodecSbcBtn, sbcLp);
-        card.addView(row, rLp);
+        codecBox.addView(row, rLp);
 
         TextView note = new TextView(this);
-        note.setText("• 전환 시 Bluetooth가 약 5초간 재시작됩니다.\n• Samsung 메인폰은 A2DP Opus를 지원하지 않으므로 저지연이 필요하면 SBC를 선택하세요.\n• 통화(HFP)는 mSBC 16kHz 광대역으로 자동 동작합니다.");
+        note.setText("• 전환 시 Bluetooth가 약 5초간 재시작됩니다. 통화(HFP)는 mSBC 16kHz 광대역으로 동작합니다.");
         note.setTextColor(getColor(R.color.text_muted));
-        note.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
-        note.setLineSpacing(dp(4), 1f);
+        note.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
         LinearLayout.LayoutParams nLp = matchWrap();
-        nLp.topMargin = dp(18);
-        card.addView(note, nLp);
-        return card;
+        nLp.topMargin = dp(12);
+        codecBox.addView(note, nLp);
+        card.addView(codecBox, matchWrap());
+
+        // 2) Touch Beep (moved cleanly into Sound tab)
+        LinearLayout beepBox = new LinearLayout(this);
+        beepBox.setOrientation(LinearLayout.VERTICAL);
+        beepBox.setPadding(dp(18), dp(16), dp(18), dp(16));
+        beepBox.setBackground(roundRect(getColor(R.color.bg_card), dp(8), Color.TRANSPARENT, 0));
+        LinearLayout.LayoutParams brLp = matchWrap();
+        brLp.topMargin = dp(12);
+
+        LinearLayout beepHdr = new LinearLayout(this);
+        beepHdr.setOrientation(LinearLayout.HORIZONTAL);
+        beepHdr.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout bTexts = new LinearLayout(this);
+        bTexts.setOrientation(LinearLayout.VERTICAL);
+        TextView bT = new TextView(this);
+        bT.setText("터치 효과음 (AVN 1280Hz 비프)");
+        bT.setTextColor(getColor(R.color.text_primary));
+        bT.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+        bTexts.addView(bT, wrap());
+        TextView bSub = new TextView(this);
+        bSub.setText("시스템 터치음·무음 모드와 무관하게 앱 볼륨으로 재생");
+        bSub.setTextColor(getColor(R.color.text_secondary));
+        bSub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+        bTexts.addView(bSub, wrap());
+        beepHdr.addView(bTexts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        mTouchBeepBtn = makeFlatBtn("효과음 ON", getColor(R.color.accent_soft), getColor(R.color.accent), 12.5f);
+        mTouchBeepBtn.setOnClickListener(v -> {
+            boolean next = !HeadunitPrefs.isTouchBeepEnabled(this);
+            HeadunitPrefs.setTouchBeepEnabled(this, next);
+            refreshMapSettingsLabels();
+            if (next) TouchBeep.play(this);
+        });
+        beepHdr.addView(mTouchBeepBtn, wrap());
+        beepBox.addView(beepHdr, matchWrap());
+
+        LinearLayout beepVolRow = new LinearLayout(this);
+        beepVolRow.setOrientation(LinearLayout.HORIZONTAL);
+        beepVolRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams bvLp = matchWrap();
+        bvLp.topMargin = dp(12);
+
+        TextView bvLbl = new TextView(this);
+        bvLbl.setText("볼륨");
+        bvLbl.setTextColor(getColor(R.color.text_secondary));
+        bvLbl.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+        beepVolRow.addView(bvLbl, wrap());
+
+        mTouchBeepSeekBar = new SeekBar(this);
+        mTouchBeepSeekBar.setMax(20);
+        int initBeepVol = HeadunitPrefs.getTouchBeepVolume(this);
+        mTouchBeepSeekBar.setProgress(Math.round(initBeepVol / 5f));
+        mTouchBeepSeekBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override
+            public void onProgressChanged(SeekBar sb, int progress, boolean fromUser) {
+                int pct = progress * 5;
+                if (mTouchBeepPctView != null) mTouchBeepPctView.setText(pct + "%");
+                if (fromUser) HeadunitPrefs.setTouchBeepVolume(MainActivity.this, pct);
+            }
+            @Override public void onStartTrackingTouch(SeekBar sb) {}
+            @Override
+            public void onStopTrackingTouch(SeekBar sb) {
+                TouchBeep.playPreview(MainActivity.this, sb.getProgress() * 5);
+            }
+        });
+        LinearLayout.LayoutParams bsbLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        bsbLp.leftMargin = dp(10);
+        bsbLp.rightMargin = dp(8);
+        beepVolRow.addView(mTouchBeepSeekBar, bsbLp);
+
+        mTouchBeepPctView = new TextView(this);
+        mTouchBeepPctView.setText(initBeepVol + "%");
+        mTouchBeepPctView.setTextColor(getColor(R.color.accent));
+        mTouchBeepPctView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+        mTouchBeepPctView.setFontFeatureSettings("tnum");
+        mTouchBeepPctView.setMinWidth(dp(42));
+        mTouchBeepPctView.setGravity(Gravity.END);
+        beepVolRow.addView(mTouchBeepPctView, wrap());
+
+        Button testBeepBtn = makeFlatBtn("테스트", getColor(R.color.bg_button), getColor(R.color.text_primary), 12.5f);
+        testBeepBtn.setOnClickListener(v -> TouchBeep.playPreview(this, HeadunitPrefs.getTouchBeepVolume(this)));
+        beepVolRow.addView(testBeepBtn, marginLeft(dp(8)));
+
+        beepBox.addView(beepVolRow, bvLp);
+        card.addView(beepBox, brLp);
+
+        sv.addView(card);
+        return sv;
+    }
+
+    private View buildSetNavPane() {
+        ScrollView sv = new ScrollView(this);
+        sv.setFillViewport(true);
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackgroundColor(Color.BLACK);
+        card.setPadding(dp(24), dp(12), dp(20), dp(16));
+
+        // 1) Prominent entry to full 5-tab ccNC Navigation Settings (CcncNavSettingsView)
+        LinearLayout detailRow = new LinearLayout(this);
+        detailRow.setOrientation(LinearLayout.HORIZONTAL);
+        detailRow.setGravity(Gravity.CENTER_VERTICAL);
+        detailRow.setPadding(dp(18), dp(15), dp(16), dp(15));
+        detailRow.setBackground(roundRect(0xFF122833, dp(8), 0x4432AFDC, 1));
+        detailRow.setOnClickListener(v -> {
+            TouchBeep.play(this);
+            Intent ni = new Intent(this, ExternalAppActivity.class);
+            ni.putExtra(ExternalAppActivity.EXTRA_PKG, HeadunitPrefs.NAVER_MAP_PKG);
+            ni.putExtra(ExternalAppActivity.EXTRA_LABEL, "네이버지도");
+            ni.putExtra(ExternalAppActivity.EXTRA_OPEN_NAV_SETTINGS, true);
+            ni.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+            startActivity(ni);
+        });
+        LinearLayout dTexts = new LinearLayout(this);
+        dTexts.setOrientation(LinearLayout.VERTICAL);
+        TextView dTitle = new TextView(this);
+        dTitle.setText("내비게이션 상세 설정 열기 (ccNC 5개 탭)");
+        dTitle.setTextColor(0xFF45C0E6);
+        dTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16.5f);
+        dTitle.setTypeface(mLightTf);
+        dTexts.addView(dTitle, wrap());
+        TextView dSub = new TextView(this);
+        dSub.setText("표시 정보(속도·TBT·차선) · 경로 안내 · 경고 · 지도 화면 · 편의");
+        dSub.setTextColor(0xFF9EB4C2);
+        dSub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+        dTexts.addView(dSub, wrap());
+        detailRow.addView(dTexts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView dChev = new TextView(this);
+        dChev.setText("›");
+        dChev.setTextColor(0xFF45C0E6);
+        dChev.setTextSize(TypedValue.COMPLEX_UNIT_SP, 26f);
+        detailRow.addView(dChev, wrap());
+        card.addView(detailRow, matchWrap());
+
+        // 2) Map App & Safety-Driving defaults
+        LinearLayout mapRow = new LinearLayout(this);
+        mapRow.setOrientation(LinearLayout.HORIZONTAL);
+        mapRow.setGravity(Gravity.CENTER_VERTICAL);
+        mapRow.setPadding(dp(18), dp(14), dp(14), dp(14));
+        mapRow.setBackground(roundRect(getColor(R.color.bg_card), dp(8), Color.TRANSPARENT, 0));
+        LinearLayout.LayoutParams mrLp = matchWrap();
+        mrLp.topMargin = dp(12);
+        LinearLayout mTexts = new LinearLayout(this);
+        mTexts.setOrientation(LinearLayout.VERTICAL);
+        TextView mT = new TextView(this);
+        mT.setText("지도 앱 · 안전운행 기본 모드");
+        mT.setTextColor(getColor(R.color.text_primary));
+        mT.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f);
+        mTexts.addView(mT, wrap());
+        mMapAppLabelView = new TextView(this);
+        mMapAppLabelView.setTextColor(getColor(R.color.accent));
+        mMapAppLabelView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        mTexts.addView(mMapAppLabelView, wrap());
+        mapRow.addView(mTexts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        mNaverSafeDriveBtn = makeFlatBtn("안전운행 ON", getColor(R.color.accent_soft), getColor(R.color.accent), 12);
+        mNaverSafeDriveBtn.setOnClickListener(v -> {
+            HeadunitPrefs.setNaverSafeDriveEnabled(this, !HeadunitPrefs.isNaverSafeDriveEnabled(this));
+            refreshMapSettingsLabels();
+        });
+        mapRow.addView(mNaverSafeDriveBtn, wrap());
+        mHomeLiveNavBtn = makeFlatBtn("홈 라이브 ON", getColor(R.color.accent_soft), getColor(R.color.accent), 12);
+        mHomeLiveNavBtn.setOnClickListener(v -> {
+            boolean next = !HeadunitPrefs.isHomeLiveNaverEnabled(this);
+            HeadunitPrefs.setHomeLiveNaverEnabled(this, next);
+            refreshMapSettingsLabels();
+            if (!next) {
+                LiveDisplayBridge.stopDaemon();
+                if (mNavTextureView != null) mNavTextureView.setAlpha(0f);
+                mLiveMapReady = false;
+                mLiveFadeStarted = false;
+            } else {
+                startOrUpdateLiveNavMap();
+            }
+        });
+        mapRow.addView(mHomeLiveNavBtn, marginLeft(dp(8)));
+        Button pickMapBtn = makeFlatBtn("앱 선택", getColor(R.color.bg_button), getColor(R.color.text_primary), 12.5f);
+        pickMapBtn.setOnClickListener(v -> showMapAppPickerDialog());
+        mapRow.addView(pickMapBtn, marginLeft(dp(8)));
+        card.addView(mapRow, mrLp);
+
+        // 3) Home Map Card Clean Mode + Fullscreen HUD + Naver Bar Bridge
+        LinearLayout hmBox = new LinearLayout(this);
+        hmBox.setOrientation(LinearLayout.VERTICAL);
+        hmBox.setPadding(dp(18), dp(14), dp(14), dp(14));
+        hmBox.setBackground(roundRect(getColor(R.color.bg_card), dp(8), Color.TRANSPARENT, 0));
+        LinearLayout.LayoutParams hmLp = matchWrap();
+        hmLp.topMargin = dp(12);
+
+        TextView hmTitle = new TextView(this);
+        hmTitle.setText("홈 지도 카드 표시 방식 (순수 지도)");
+        hmTitle.setTextColor(getColor(R.color.text_primary));
+        hmTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f);
+        hmBox.addView(hmTitle, wrap());
+
+        LinearLayout hmBtnRow = new LinearLayout(this);
+        hmBtnRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams hmbLp = matchWrap();
+        hmbLp.topMargin = dp(8);
+
+        mHomeMapModeFullBtn = makeFlatBtn("기본 (전체 UI)", getColor(R.color.bg_button), getColor(R.color.text_secondary), 12f);
+        mHomeMapModeFullBtn.setOnClickListener(v -> selectHomeMapCleanMode(HeadunitPrefs.HOME_MAP_MODE_FULL));
+        hmBtnRow.addView(mHomeMapModeFullBtn, new LinearLayout.LayoutParams(0, dp(36), 1f));
+
+        mHomeMapModeCropBtn = makeFlatBtn("A안 (가장자리 크롭)", getColor(R.color.accent_soft), getColor(R.color.accent), 12f);
+        mHomeMapModeCropBtn.setOnClickListener(v -> selectHomeMapCleanMode(HeadunitPrefs.HOME_MAP_MODE_CROP));
+        LinearLayout.LayoutParams hmcLp = new LinearLayout.LayoutParams(0, dp(36), 1f);
+        hmcLp.leftMargin = dp(8);
+        hmBtnRow.addView(mHomeMapModeCropBtn, hmcLp);
+
+        mHomeMapModeXposedBtn = makeFlatBtn("C안 (LSPosed)", getColor(R.color.bg_button), getColor(R.color.text_secondary), 12f);
+        mHomeMapModeXposedBtn.setOnClickListener(v -> selectHomeMapCleanMode(HeadunitPrefs.HOME_MAP_MODE_XPOSED));
+        LinearLayout.LayoutParams hmxLp = new LinearLayout.LayoutParams(0, dp(36), 1f);
+        hmxLp.leftMargin = dp(8);
+        hmBtnRow.addView(mHomeMapModeXposedBtn, hmxLp);
+        hmBox.addView(hmBtnRow, hmbLp);
+
+        mHomeMapModeSubView = new TextView(this);
+        mHomeMapModeSubView.setTextColor(getColor(R.color.text_muted));
+        mHomeMapModeSubView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        mHomeMapModeSubView.setLineSpacing(dp(2), 1f);
+        LinearLayout.LayoutParams hmsLp = matchWrap();
+        hmsLp.topMargin = dp(6);
+        hmBox.addView(mHomeMapModeSubView, hmsLp);
+
+        View hudDiv = new View(this);
+        hudDiv.setBackgroundColor(0x1EFFFFFF);
+        LinearLayout.LayoutParams hdLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1));
+        hdLp.topMargin = dp(10);
+        hmBox.addView(hudDiv, hdLp);
+
+        LinearLayout hudRow = new LinearLayout(this);
+        hudRow.setOrientation(LinearLayout.HORIZONTAL);
+        hudRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams hrLp = matchWrap();
+        hrLp.topMargin = dp(10);
+        LinearLayout hudTexts = new LinearLayout(this);
+        hudTexts.setOrientation(LinearLayout.VERTICAL);
+        TextView hudTitle = new TextView(this);
+        hudTitle.setText("전체화면 ccNC HUD (LSPosed)");
+        hudTitle.setTextColor(getColor(R.color.text_primary));
+        hudTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
+        hudTexts.addView(hudTitle, wrap());
+        mFullCcncHudSubView = new TextView(this);
+        mFullCcncHudSubView.setTextColor(getColor(R.color.text_secondary));
+        mFullCcncHudSubView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        hudTexts.addView(mFullCcncHudSubView, wrap());
+        hudRow.addView(hudTexts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        mFullCcncHudBtn = makeFlatBtn("HUD ON", getColor(R.color.accent_soft), getColor(R.color.accent), 12f);
+        mFullCcncHudBtn.setOnClickListener(v -> {
+            if (!HeadunitPrefs.isXposedHookActive(this)) {
+                Toast.makeText(this, "LSPosed에서 BT 헤드유닛 모듈(범위: 네이버지도)을 활성화해 주세요.", Toast.LENGTH_LONG).show();
+                return;
+            }
+            boolean next = !HeadunitPrefs.isFullCcncHudEnabled(this);
+            HeadunitPrefs.setFullCcncHudEnabled(this, next);
+            refreshMapSettingsLabels();
+        });
+        hudRow.addView(mFullCcncHudBtn, wrap());
+        hmBox.addView(hudRow, hrLp);
+
+        LinearLayout brRow = new LinearLayout(this);
+        brRow.setOrientation(LinearLayout.HORIZONTAL);
+        brRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams brrLp = matchWrap();
+        brrLp.topMargin = dp(10);
+        LinearLayout brTexts = new LinearLayout(this);
+        brTexts.setOrientation(LinearLayout.VERTICAL);
+        TextView brT = new TextView(this);
+        brT.setText("네이버지도 하단바 통합 (브릿지)");
+        brT.setTextColor(getColor(R.color.text_primary));
+        brT.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
+        brTexts.addView(brT, wrap());
+        TextView brSub = new TextView(this);
+        brSub.setText("원본 하단바를 숨기고 도로명·안내종료·메뉴를 ccNC 하단바에 통합");
+        brSub.setTextColor(getColor(R.color.text_secondary));
+        brSub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        brTexts.addView(brSub, wrap());
+        brRow.addView(brTexts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        mNmapBridgeBtn = makeFlatBtn("통합 ON", getColor(R.color.accent_soft), getColor(R.color.accent), 12f);
+        mNmapBridgeBtn.setOnClickListener(v -> {
+            if (!HeadunitPrefs.isNavBridgeServiceEnabled(this)) {
+                Toast.makeText(this, "접근성 설정에서 'BT 헤드유닛 지도 브릿지'를 켜 주세요.", Toast.LENGTH_LONG).show();
+                try {
+                    startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
+                } catch (Throwable ignored) {}
+                return;
+            }
+            boolean next = !HeadunitPrefs.isNmapBarBridgeEnabled(this);
+            HeadunitPrefs.setNmapBarBridgeEnabled(this, next);
+            refreshMapSettingsLabels();
+        });
+        brRow.addView(mNmapBridgeBtn, wrap());
+        hmBox.addView(brRow, brrLp);
+        card.addView(hmBox, hmLp);
+
+        // 4) BT Destination Receiver (S23+ companion app)
+        LinearLayout destBox = new LinearLayout(this);
+        destBox.setOrientation(LinearLayout.HORIZONTAL);
+        destBox.setGravity(Gravity.CENTER_VERTICAL);
+        destBox.setPadding(dp(18), dp(14), dp(14), dp(14));
+        destBox.setBackground(roundRect(getColor(R.color.bg_card), dp(8), Color.TRANSPARENT, 0));
+        LinearLayout.LayoutParams dsrLp = matchWrap();
+        dsrLp.topMargin = dp(12);
+        LinearLayout destTexts = new LinearLayout(this);
+        destTexts.setOrientation(LinearLayout.VERTICAL);
+        TextView destTitle = new TextView(this);
+        destTitle.setText("BT 목적지 수신 (메인폰 연동)");
+        destTitle.setTextColor(getColor(R.color.text_primary));
+        destTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f);
+        destTexts.addView(destTitle, wrap());
+        mDestRxSubView = new TextView(this);
+        mDestRxSubView.setTextColor(getColor(R.color.text_secondary));
+        mDestRxSubView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        destTexts.addView(mDestRxSubView, wrap());
+        destBox.addView(destTexts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        mDestRxBtn = makeFlatBtn("수신 ON", getColor(R.color.accent_soft), getColor(R.color.accent), 12f);
+        mDestRxBtn.setOnClickListener(v -> {
+            boolean next = !HeadunitPrefs.isDestReceiverEnabled(this);
+            HeadunitPrefs.setDestReceiverEnabled(this, next);
+            AutoConnectService.notifyRefresh(this);
+            refreshMapSettingsLabels();
+        });
+        destBox.addView(mDestRxBtn, wrap());
+        mDestAutoStartBtn = makeFlatBtn("경로 제안", getColor(R.color.bg_button), getColor(R.color.text_secondary), 12f);
+        mDestAutoStartBtn.setOnClickListener(v -> {
+            boolean next = !HeadunitPrefs.isDestAutoStartEnabled(this);
+            HeadunitPrefs.setDestAutoStartEnabled(this, next);
+            refreshMapSettingsLabels();
+        });
+        LinearLayout.LayoutParams dasLp = wrap();
+        dasLp.leftMargin = dp(6);
+        destBox.addView(mDestAutoStartBtn, dasLp);
+        card.addView(destBox, dsrLp);
+
+        sv.addView(card);
+        return sv;
     }
 
     private View buildSetAutoPane() {
@@ -2259,8 +2938,8 @@ public class MainActivity extends Activity implements MediaBridge.Listener, Call
         sv.setFillViewport(true);
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
-        card.setBackgroundResource(R.drawable.bg_ccnc_card);
-        card.setPadding(dp(22), dp(20), dp(22), dp(20));
+        card.setBackgroundColor(Color.BLACK);
+        card.setPadding(dp(24), dp(12), dp(20), dp(16));
 
         card.addView(makeSectionTitle("근처 기기 자동 연결"), matchWrap());
 
@@ -2334,23 +3013,19 @@ public class MainActivity extends Activity implements MediaBridge.Listener, Call
         return sv;
     }
 
-    private View buildSetMapPane() {
+    private View buildSetDisplayPane() {
         ScrollView sv = new ScrollView(this);
         sv.setFillViewport(true);
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
-        card.setBackgroundResource(R.drawable.bg_ccnc_card);
-        card.setPadding(dp(22), dp(18), dp(22), dp(18));
+        card.setBackgroundColor(Color.BLACK);
+        card.setPadding(dp(24), dp(12), dp(20), dp(16));
 
-        card.addView(makeSectionTitle("화면 DPI · 지도 · 홈 설정"), matchWrap());
-
-        // Per-App DPI Control Card
+        // 1) App DPI Control Card
         LinearLayout dpiBox = new LinearLayout(this);
         dpiBox.setOrientation(LinearLayout.VERTICAL);
-        dpiBox.setPadding(dp(14), dp(12), dp(14), dp(12));
-        dpiBox.setBackground(roundRect(getColor(R.color.bg_card_alt), dp(8), getColor(R.color.stroke_subtle), 1));
-        LinearLayout.LayoutParams dpiLp = matchWrap();
-        dpiLp.topMargin = dp(12);
+        dpiBox.setPadding(dp(18), dp(14), dp(18), dp(14));
+        dpiBox.setBackground(roundRect(getColor(R.color.bg_card), dp(8), Color.TRANSPARENT, 0));
 
         LinearLayout dpiHdr = new LinearLayout(this);
         dpiHdr.setOrientation(LinearLayout.HORIZONTAL);
@@ -2358,7 +3033,7 @@ public class MainActivity extends Activity implements MediaBridge.Listener, Call
         TextView dpiTitle = new TextView(this);
         dpiTitle.setText("앱 DPI (화면 크기 조절)");
         dpiTitle.setTextColor(getColor(R.color.text_primary));
-        dpiTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        dpiTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f);
         dpiHdr.addView(dpiTitle, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         mDpiStatusView = new TextView(this);
@@ -2408,7 +3083,6 @@ public class MainActivity extends Activity implements MediaBridge.Listener, Call
         sliderRow.addView(applyDpiBtn, marginLeft(dp(8)));
         dpiBox.addView(sliderRow, srLp);
 
-        // Quick DPI preset chips
         LinearLayout presetRow = new LinearLayout(this);
         presetRow.setOrientation(LinearLayout.HORIZONTAL);
         LinearLayout.LayoutParams prLp = matchWrap();
@@ -2425,22 +3099,22 @@ public class MainActivity extends Activity implements MediaBridge.Listener, Call
             presetRow.addView(pb, pLp);
         }
         dpiBox.addView(presetRow, prLp);
-        card.addView(dpiBox, dpiLp);
+        card.addView(dpiBox, matchWrap());
 
-        // Per-App DPI manager row (for external apps like Naver Map, Spotify, Chrome, etc.)
+        // 2) Per-App DPI manager row
         LinearLayout perAppDpiRow = new LinearLayout(this);
         perAppDpiRow.setOrientation(LinearLayout.HORIZONTAL);
         perAppDpiRow.setGravity(Gravity.CENTER_VERTICAL);
-        perAppDpiRow.setPadding(dp(14), dp(10), dp(14), dp(10));
-        perAppDpiRow.setBackground(roundRect(getColor(R.color.bg_card_alt), dp(8), getColor(R.color.stroke_subtle), 1));
+        perAppDpiRow.setPadding(dp(18), dp(12), dp(14), dp(12));
+        perAppDpiRow.setBackground(roundRect(getColor(R.color.bg_card), dp(8), Color.TRANSPARENT, 0));
         LinearLayout.LayoutParams padLp = matchWrap();
-        padLp.topMargin = dp(10);
+        padLp.topMargin = dp(12);
         LinearLayout padTexts = new LinearLayout(this);
         padTexts.setOrientation(LinearLayout.VERTICAL);
         TextView padT = new TextView(this);
         padT.setText("앱별 DPI 설정 (외부 앱 개별 조정)");
         padT.setTextColor(getColor(R.color.text_primary));
-        padT.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        padT.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f);
         padTexts.addView(padT, wrap());
         mPerAppDpiSummaryView = new TextView(this);
         mPerAppDpiSummaryView.setTextColor(getColor(R.color.accent));
@@ -2452,293 +3126,13 @@ public class MainActivity extends Activity implements MediaBridge.Listener, Call
         perAppDpiRow.addView(managePerAppDpiBtn, wrap());
         card.addView(perAppDpiRow, padLp);
 
-        // Map App row
-        LinearLayout mapRow = new LinearLayout(this);
-        mapRow.setOrientation(LinearLayout.HORIZONTAL);
-        mapRow.setGravity(Gravity.CENTER_VERTICAL);
-        mapRow.setPadding(dp(14), dp(10), dp(14), dp(10));
-        mapRow.setBackground(roundRect(getColor(R.color.bg_card_alt), dp(8), getColor(R.color.stroke_subtle), 1));
-        LinearLayout.LayoutParams mrLp = matchWrap();
-        mrLp.topMargin = dp(10);
-        LinearLayout mTexts = new LinearLayout(this);
-        mTexts.setOrientation(LinearLayout.VERTICAL);
-        TextView mT = new TextView(this);
-        mT.setText("홈 지도 터치 시 열릴 앱");
-        mT.setTextColor(getColor(R.color.text_primary));
-        mT.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
-        mTexts.addView(mT, wrap());
-        mMapAppLabelView = new TextView(this);
-        mMapAppLabelView.setTextColor(getColor(R.color.accent));
-        mMapAppLabelView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
-        mTexts.addView(mMapAppLabelView, wrap());
-        mapRow.addView(mTexts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        mNaverSafeDriveBtn = makeFlatBtn("안전운행 ON", getColor(R.color.accent_soft), getColor(R.color.accent), 12);
-        mNaverSafeDriveBtn.setOnClickListener(v -> {
-            HeadunitPrefs.setNaverSafeDriveEnabled(this, !HeadunitPrefs.isNaverSafeDriveEnabled(this));
-            refreshMapSettingsLabels();
-        });
-        mapRow.addView(mNaverSafeDriveBtn, wrap());
-        mHomeLiveNavBtn = makeFlatBtn("홈 라이브 ON", getColor(R.color.accent_soft), getColor(R.color.accent), 12);
-        mHomeLiveNavBtn.setOnClickListener(v -> {
-            boolean next = !HeadunitPrefs.isHomeLiveNaverEnabled(this);
-            HeadunitPrefs.setHomeLiveNaverEnabled(this, next);
-            refreshMapSettingsLabels();
-            if (!next) {
-                LiveDisplayBridge.stopDaemon();
-                if (mNavTextureView != null) mNavTextureView.setAlpha(0f);
-                mLiveMapReady = false;
-                mLiveFadeStarted = false;
-            } else {
-                startOrUpdateLiveNavMap();
-            }
-        });
-        mapRow.addView(mHomeLiveNavBtn, marginLeft(dp(8)));
-        Button pickMapBtn = makeFlatBtn("앱 선택", getColor(R.color.bg_button), getColor(R.color.text_primary), 13);
-        pickMapBtn.setOnClickListener(v -> showMapAppPickerDialog());
-        mapRow.addView(pickMapBtn, marginLeft(dp(8)));
-        card.addView(mapRow, mrLp);
-
-        // Home Map Card Clean Mode selector (기본 / A안 가장자리 크롭 / C안 LSPosed 오버레이 숨김)
-        LinearLayout hmBox = new LinearLayout(this);
-        hmBox.setOrientation(LinearLayout.VERTICAL);
-        hmBox.setPadding(dp(14), dp(12), dp(14), dp(12));
-        hmBox.setBackground(roundRect(getColor(R.color.bg_card_alt), dp(8), getColor(R.color.stroke_subtle), 1));
-        LinearLayout.LayoutParams hmLp = matchWrap();
-        hmLp.topMargin = dp(10);
-
-        TextView hmTitle = new TextView(this);
-        hmTitle.setText("홈 지도 카드 표시 방식 (순수 지도)");
-        hmTitle.setTextColor(getColor(R.color.text_primary));
-        hmTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
-        hmBox.addView(hmTitle, wrap());
-
-        LinearLayout hmBtnRow = new LinearLayout(this);
-        hmBtnRow.setOrientation(LinearLayout.HORIZONTAL);
-        LinearLayout.LayoutParams hmbLp = matchWrap();
-        hmbLp.topMargin = dp(8);
-
-        mHomeMapModeFullBtn = makeFlatBtn("기본 (전체 UI)", getColor(R.color.bg_button), getColor(R.color.text_secondary), 12f);
-        mHomeMapModeFullBtn.setOnClickListener(v -> selectHomeMapCleanMode(HeadunitPrefs.HOME_MAP_MODE_FULL));
-        hmBtnRow.addView(mHomeMapModeFullBtn, new LinearLayout.LayoutParams(0, dp(36), 1f));
-
-        mHomeMapModeCropBtn = makeFlatBtn("A안 (가장자리 크롭)", getColor(R.color.accent_soft), getColor(R.color.accent), 12f);
-        mHomeMapModeCropBtn.setOnClickListener(v -> selectHomeMapCleanMode(HeadunitPrefs.HOME_MAP_MODE_CROP));
-        LinearLayout.LayoutParams hmcLp = new LinearLayout.LayoutParams(0, dp(36), 1f);
-        hmcLp.leftMargin = dp(8);
-        hmBtnRow.addView(mHomeMapModeCropBtn, hmcLp);
-
-        mHomeMapModeXposedBtn = makeFlatBtn("C안 (LSPosed)", getColor(R.color.bg_button), getColor(R.color.text_secondary), 12f);
-        mHomeMapModeXposedBtn.setOnClickListener(v -> selectHomeMapCleanMode(HeadunitPrefs.HOME_MAP_MODE_XPOSED));
-        LinearLayout.LayoutParams hmxLp = new LinearLayout.LayoutParams(0, dp(36), 1f);
-        hmxLp.leftMargin = dp(8);
-        hmBtnRow.addView(mHomeMapModeXposedBtn, hmxLp);
-        hmBox.addView(hmBtnRow, hmbLp);
-
-        mHomeMapModeSubView = new TextView(this);
-        mHomeMapModeSubView.setTextColor(getColor(R.color.text_muted));
-        mHomeMapModeSubView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
-        mHomeMapModeSubView.setLineSpacing(dp(2), 1f);
-        LinearLayout.LayoutParams hmsLp = matchWrap();
-        hmsLp.topMargin = dp(6);
-        hmBox.addView(mHomeMapModeSubView, hmsLp);
-
-        View hudDiv = new View(this);
-        hudDiv.setBackgroundColor(0x1EFFFFFF);
-        LinearLayout.LayoutParams hdLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1));
-        hdLp.topMargin = dp(10);
-        hmBox.addView(hudDiv, hdLp);
-
-        LinearLayout hudRow = new LinearLayout(this);
-        hudRow.setOrientation(LinearLayout.HORIZONTAL);
-        hudRow.setGravity(Gravity.CENTER_VERTICAL);
-        LinearLayout.LayoutParams hrLp = matchWrap();
-        hrLp.topMargin = dp(10);
-
-        LinearLayout hudTexts = new LinearLayout(this);
-        hudTexts.setOrientation(LinearLayout.VERTICAL);
-        TextView hudTitle = new TextView(this);
-        hudTitle.setText("전체화면 ccNC HUD (LSPosed)");
-        hudTitle.setTextColor(getColor(R.color.text_primary));
-        hudTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
-        hudTexts.addView(hudTitle, wrap());
-        mFullCcncHudSubView = new TextView(this);
-        mFullCcncHudSubView.setTextColor(getColor(R.color.text_secondary));
-        mFullCcncHudSubView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
-        hudTexts.addView(mFullCcncHudSubView, wrap());
-        hudRow.addView(hudTexts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-        mFullCcncHudBtn = makeFlatBtn("HUD ON", getColor(R.color.accent_soft), getColor(R.color.accent), 12f);
-        mFullCcncHudBtn.setOnClickListener(v -> {
-            if (!HeadunitPrefs.isXposedHookActive(this)) {
-                Toast.makeText(this, "LSPosed에서 BT 헤드유닛 모듈(범위: 네이버지도)을 활성화해 주세요.", Toast.LENGTH_LONG).show();
-                return;
-            }
-            boolean next = !HeadunitPrefs.isFullCcncHudEnabled(this);
-            HeadunitPrefs.setFullCcncHudEnabled(this, next);
-            refreshMapSettingsLabels();
-        });
-        hudRow.addView(mFullCcncHudBtn, wrap());
-        hmBox.addView(hudRow, hrLp);
-
-        // BT destination receiver (from S23+ BtDestSender companion app)
-        LinearLayout destRow = new LinearLayout(this);
-        destRow.setOrientation(LinearLayout.HORIZONTAL);
-        destRow.setGravity(Gravity.CENTER_VERTICAL);
-        LinearLayout.LayoutParams dsrLp = matchWrap();
-        dsrLp.topMargin = dp(8);
-
-        LinearLayout destTexts = new LinearLayout(this);
-        destTexts.setOrientation(LinearLayout.VERTICAL);
-        TextView destTitle = new TextView(this);
-        destTitle.setText("BT 목적지 수신 (메인폰 연동)");
-        destTitle.setTextColor(getColor(R.color.text_primary));
-        destTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
-        destTexts.addView(destTitle, wrap());
-        mDestRxSubView = new TextView(this);
-        mDestRxSubView.setTextColor(getColor(R.color.text_secondary));
-        mDestRxSubView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
-        destTexts.addView(mDestRxSubView, wrap());
-        destRow.addView(destTexts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-        mDestRxBtn = makeFlatBtn("수신 ON", getColor(R.color.accent_soft), getColor(R.color.accent), 12f);
-        mDestRxBtn.setOnClickListener(v -> {
-            boolean next = !HeadunitPrefs.isDestReceiverEnabled(this);
-            HeadunitPrefs.setDestReceiverEnabled(this, next);
-            AutoConnectService.notifyRefresh(this);
-            refreshMapSettingsLabels();
-        });
-        destRow.addView(mDestRxBtn, wrap());
-
-        mDestAutoStartBtn = makeFlatBtn("경로 제안", getColor(R.color.bg_button), getColor(R.color.text_secondary), 12f);
-        mDestAutoStartBtn.setOnClickListener(v -> {
-            boolean next = !HeadunitPrefs.isDestAutoStartEnabled(this);
-            HeadunitPrefs.setDestAutoStartEnabled(this, next);
-            refreshMapSettingsLabels();
-        });
-        LinearLayout.LayoutParams dasLp = wrap();
-        dasLp.leftMargin = dp(6);
-        destRow.addView(mDestAutoStartBtn, dasLp);
-        hmBox.addView(destRow, dsrLp);
-
-        card.addView(hmBox, hmLp);
-
-        // Driver Name row
-        LinearLayout drvRow = new LinearLayout(this);
-        drvRow.setOrientation(LinearLayout.HORIZONTAL);
-        drvRow.setGravity(Gravity.CENTER_VERTICAL);
-        drvRow.setPadding(dp(14), dp(10), dp(14), dp(10));
-        drvRow.setBackground(roundRect(getColor(R.color.bg_card_alt), dp(8), getColor(R.color.stroke_subtle), 1));
-        LinearLayout.LayoutParams drLp = matchWrap();
-        drLp.topMargin = dp(10);
-        LinearLayout dTexts = new LinearLayout(this);
-        dTexts.setOrientation(LinearLayout.VERTICAL);
-        TextView dT = new TextView(this);
-        dT.setText("상단 프로필 이름");
-        dT.setTextColor(getColor(R.color.text_primary));
-        dT.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
-        dTexts.addView(dT, wrap());
-        mDriverNameLabelView = new TextView(this);
-        mDriverNameLabelView.setTextColor(getColor(R.color.text_secondary));
-        mDriverNameLabelView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
-        dTexts.addView(mDriverNameLabelView, wrap());
-        drvRow.addView(dTexts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        Button editDrvBtn = makeFlatBtn("변경", getColor(R.color.bg_button), getColor(R.color.text_primary), 13);
-        editDrvBtn.setOnClickListener(v -> showDriverNameDialog());
-        drvRow.addView(editDrvBtn, wrap());
-        card.addView(drvRow, drLp);
-
-        // Touch Beep card (app-controlled volume, independent of system sound / silent mode)
-        LinearLayout beepBox = new LinearLayout(this);
-        beepBox.setOrientation(LinearLayout.VERTICAL);
-        beepBox.setPadding(dp(14), dp(12), dp(14), dp(12));
-        beepBox.setBackground(roundRect(getColor(R.color.bg_card_alt), dp(8), getColor(R.color.stroke_subtle), 1));
-        LinearLayout.LayoutParams brLp = matchWrap();
-        brLp.topMargin = dp(10);
-
-        LinearLayout beepHdr = new LinearLayout(this);
-        beepHdr.setOrientation(LinearLayout.HORIZONTAL);
-        beepHdr.setGravity(Gravity.CENTER_VERTICAL);
-        LinearLayout bTexts = new LinearLayout(this);
-        bTexts.setOrientation(LinearLayout.VERTICAL);
-        TextView bT = new TextView(this);
-        bT.setText("터치 효과음 (AVN 1280Hz 비프)");
-        bT.setTextColor(getColor(R.color.text_primary));
-        bT.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
-        bTexts.addView(bT, wrap());
-        TextView bSub = new TextView(this);
-        bSub.setText("시스템 터치음·무음/진동 모드와 무관하게 앱 볼륨으로 재생");
-        bSub.setTextColor(getColor(R.color.text_secondary));
-        bSub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
-        bTexts.addView(bSub, wrap());
-        beepHdr.addView(bTexts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-        mTouchBeepBtn = makeFlatBtn("효과음 ON", getColor(R.color.accent_soft), getColor(R.color.accent), 12.5f);
-        mTouchBeepBtn.setOnClickListener(v -> {
-            boolean next = !HeadunitPrefs.isTouchBeepEnabled(this);
-            HeadunitPrefs.setTouchBeepEnabled(this, next);
-            refreshMapSettingsLabels();
-            if (next) TouchBeep.play(this);
-        });
-        beepHdr.addView(mTouchBeepBtn, wrap());
-        beepBox.addView(beepHdr, matchWrap());
-
-        LinearLayout beepVolRow = new LinearLayout(this);
-        beepVolRow.setOrientation(LinearLayout.HORIZONTAL);
-        beepVolRow.setGravity(Gravity.CENTER_VERTICAL);
-        LinearLayout.LayoutParams bvLp = matchWrap();
-        bvLp.topMargin = dp(10);
-
-        TextView bvLbl = new TextView(this);
-        bvLbl.setText("볼륨");
-        bvLbl.setTextColor(getColor(R.color.text_secondary));
-        bvLbl.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
-        beepVolRow.addView(bvLbl, wrap());
-
-        mTouchBeepSeekBar = new SeekBar(this);
-        mTouchBeepSeekBar.setMax(20); // 0..100% in 5% steps
-        int initBeepVol = HeadunitPrefs.getTouchBeepVolume(this);
-        mTouchBeepSeekBar.setProgress(Math.round(initBeepVol / 5f));
-        mTouchBeepSeekBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            @Override
-            public void onProgressChanged(SeekBar sb, int progress, boolean fromUser) {
-                int pct = progress * 5;
-                if (mTouchBeepPctView != null) mTouchBeepPctView.setText(pct + "%");
-                if (fromUser) HeadunitPrefs.setTouchBeepVolume(MainActivity.this, pct);
-            }
-            @Override public void onStartTrackingTouch(SeekBar sb) {}
-            @Override
-            public void onStopTrackingTouch(SeekBar sb) {
-                TouchBeep.playPreview(MainActivity.this, sb.getProgress() * 5);
-            }
-        });
-        LinearLayout.LayoutParams bsbLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        bsbLp.leftMargin = dp(10);
-        bsbLp.rightMargin = dp(8);
-        beepVolRow.addView(mTouchBeepSeekBar, bsbLp);
-
-        mTouchBeepPctView = new TextView(this);
-        mTouchBeepPctView.setText(initBeepVol + "%");
-        mTouchBeepPctView.setTextColor(getColor(R.color.accent));
-        mTouchBeepPctView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
-        mTouchBeepPctView.setFontFeatureSettings("tnum");
-        mTouchBeepPctView.setMinWidth(dp(40));
-        mTouchBeepPctView.setGravity(Gravity.END);
-        beepVolRow.addView(mTouchBeepPctView, wrap());
-
-        Button testBeepBtn = makeFlatBtn("테스트", getColor(R.color.bg_button), getColor(R.color.text_primary), 12);
-        testBeepBtn.setOnClickListener(v -> TouchBeep.playPreview(this, HeadunitPrefs.getTouchBeepVolume(this)));
-        beepVolRow.addView(testBeepBtn, marginLeft(dp(8)));
-
-        beepBox.addView(beepVolRow, bvLp);
-        card.addView(beepBox, brLp);
-
-        // External app persistent bottom dock card + overlap mode selector
+        // 3) External app persistent bottom dock card
         LinearLayout dockBox = new LinearLayout(this);
         dockBox.setOrientation(LinearLayout.VERTICAL);
-        dockBox.setPadding(dp(14), dp(12), dp(14), dp(12));
-        dockBox.setBackground(roundRect(getColor(R.color.bg_card_alt), dp(8), getColor(R.color.stroke_subtle), 1));
+        dockBox.setPadding(dp(18), dp(14), dp(14), dp(14));
+        dockBox.setBackground(roundRect(getColor(R.color.bg_card), dp(8), Color.TRANSPARENT, 0));
         LinearLayout.LayoutParams dkLp = matchWrap();
-        dkLp.topMargin = dp(10);
+        dkLp.topMargin = dp(12);
 
         LinearLayout dockHdr = new LinearLayout(this);
         dockHdr.setOrientation(LinearLayout.HORIZONTAL);
@@ -2748,12 +3142,12 @@ public class MainActivity extends Activity implements MediaBridge.Listener, Call
         TextView dkT = new TextView(this);
         dkT.setText("외부 앱 하단바 유지");
         dkT.setTextColor(getColor(R.color.text_primary));
-        dkT.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        dkT.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f);
         dkTexts.addView(dkT, wrap());
         TextView dkSub = new TextView(this);
-        dkSub.setText("네이버지도·Spotify 등 다른 앱 실행 중에도 ccNC 하단 바 표시");
+        dkSub.setText("다른 앱 실행 중에도 ccNC 하단 바 표시");
         dkSub.setTextColor(getColor(R.color.text_secondary));
-        dkSub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        dkSub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
         dkTexts.addView(dkSub, wrap());
         dockHdr.addView(dkTexts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         mExternalDockBtn = makeFlatBtn("하단바 ON", getColor(R.color.accent_soft), getColor(R.color.accent), 12.5f);
@@ -2772,17 +3166,10 @@ public class MainActivity extends Activity implements MediaBridge.Listener, Call
         dockHdr.addView(mExternalDockBtn, wrap());
         dockBox.addView(dockHdr, matchWrap());
 
-        View dkDiv = new View(this);
-        dkDiv.setBackgroundColor(0x1EFFFFFF);
-        LinearLayout.LayoutParams dkdLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1));
-        dkdLp.topMargin = dp(10);
-        dockBox.addView(dkDiv, dkdLp);
-
         LinearLayout modeRow = new LinearLayout(this);
         modeRow.setOrientation(LinearLayout.HORIZONTAL);
         LinearLayout.LayoutParams mdLp = matchWrap();
         mdLp.topMargin = dp(10);
-
         mDockNoOverlapBtn = makeFlatBtn("앱 안 가림 (하단 확보)", getColor(R.color.accent_soft), getColor(R.color.accent), 12.5f);
         mDockNoOverlapBtn.setOnClickListener(v -> {
             HeadunitPrefs.setDockNoOverlapEnabled(this, true);
@@ -2790,7 +3177,6 @@ public class MainActivity extends Activity implements MediaBridge.Listener, Call
             refreshMapSettingsLabels();
         });
         modeRow.addView(mDockNoOverlapBtn, new LinearLayout.LayoutParams(0, dp(38), 1f));
-
         mDockOverlapBtn = makeFlatBtn("앱 위 겹침 (덮어쓰기)", getColor(R.color.bg_button), getColor(R.color.text_secondary), 12.5f);
         mDockOverlapBtn.setOnClickListener(v -> {
             if (!Settings.canDrawOverlays(this)) {
@@ -2815,95 +3201,33 @@ public class MainActivity extends Activity implements MediaBridge.Listener, Call
         LinearLayout.LayoutParams msLp = matchWrap();
         msLp.topMargin = dp(6);
         dockBox.addView(mDockModeSubView, msLp);
-
-        View brDiv = new View(this);
-        brDiv.setBackgroundColor(0x1EFFFFFF);
-        LinearLayout.LayoutParams brdLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1));
-        brdLp.topMargin = dp(10);
-        dockBox.addView(brDiv, brdLp);
-
-        LinearLayout brRow = new LinearLayout(this);
-        brRow.setOrientation(LinearLayout.HORIZONTAL);
-        brRow.setGravity(Gravity.CENTER_VERTICAL);
-        LinearLayout.LayoutParams brrLp = matchWrap();
-        brrLp.topMargin = dp(10);
-
-        LinearLayout brTexts = new LinearLayout(this);
-        brTexts.setOrientation(LinearLayout.VERTICAL);
-        TextView brT = new TextView(this);
-        brT.setText("네이버지도 하단바 통합 (브릿지)");
-        brT.setTextColor(getColor(R.color.text_primary));
-        brT.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
-        brTexts.addView(brT, wrap());
-        TextView brSub = new TextView(this);
-        brSub.setText("안전운행모드 하단바를 숨기고 안내종료·도로명·메뉴를 ccNC 하단바에 통합");
-        brSub.setTextColor(getColor(R.color.text_secondary));
-        brSub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
-        brTexts.addView(brSub, wrap());
-        brRow.addView(brTexts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-        mNmapBridgeBtn = makeFlatBtn("통합 ON", getColor(R.color.accent_soft), getColor(R.color.accent), 12f);
-        mNmapBridgeBtn.setOnClickListener(v -> {
-            if (!HeadunitPrefs.isNavBridgeServiceEnabled(this)) {
-                Toast.makeText(this, "접근성 설정에서 'BT 헤드유닛 지도 브릿지'를 켜 주세요.", Toast.LENGTH_LONG).show();
-                try {
-                    startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
-                } catch (Throwable ignored) {}
-                return;
-            }
-            boolean next = !HeadunitPrefs.isNmapBarBridgeEnabled(this);
-            HeadunitPrefs.setNmapBarBridgeEnabled(this, next);
-            refreshMapSettingsLabels();
-        });
-        brRow.addView(mNmapBridgeBtn, wrap());
-        dockBox.addView(brRow, brrLp);
-
         card.addView(dockBox, dkLp);
 
-        // Quick toggles
-        LinearLayout qRow = new LinearLayout(this);
-        qRow.setOrientation(LinearLayout.HORIZONTAL);
-        LinearLayout.LayoutParams qLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(44));
-        qLp.topMargin = dp(12);
-        mKeepScreenBtn = makeFlatBtn("화면 유지 ON", getColor(R.color.bg_button), getColor(R.color.text_primary), 13);
-        mKeepScreenBtn.setOnClickListener(v -> toggleKeepScreenOn());
-        qRow.addView(mKeepScreenBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+        // 4) Driver Profile Name row
+        LinearLayout drvRow = new LinearLayout(this);
+        drvRow.setOrientation(LinearLayout.HORIZONTAL);
+        drvRow.setGravity(Gravity.CENTER_VERTICAL);
+        drvRow.setPadding(dp(18), dp(12), dp(14), dp(12));
+        drvRow.setBackground(roundRect(getColor(R.color.bg_card), dp(8), Color.TRANSPARENT, 0));
+        LinearLayout.LayoutParams drLp = matchWrap();
+        drLp.topMargin = dp(12);
+        LinearLayout dTexts = new LinearLayout(this);
+        dTexts.setOrientation(LinearLayout.VERTICAL);
+        TextView dT = new TextView(this);
+        dT.setText("상단 프로필 이름");
+        dT.setTextColor(getColor(R.color.text_primary));
+        dT.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f);
+        dTexts.addView(dT, wrap());
+        mDriverNameLabelView = new TextView(this);
+        mDriverNameLabelView.setTextColor(getColor(R.color.text_secondary));
+        mDriverNameLabelView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        dTexts.addView(mDriverNameLabelView, wrap());
+        drvRow.addView(dTexts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        Button editDrvBtn = makeFlatBtn("변경", getColor(R.color.bg_button), getColor(R.color.text_primary), 13);
+        editDrvBtn.setOnClickListener(v -> showDriverNameDialog());
+        drvRow.addView(editDrvBtn, wrap());
+        card.addView(drvRow, drLp);
 
-        Button refAppsBtn = makeFlatBtn("앱 목록 새로고침", getColor(R.color.bg_button), getColor(R.color.text_primary), 13);
-        refAppsBtn.setOnClickListener(v -> {
-            loadInstalledAppsAsync();
-            if (mMapCardView != null) mMapCardView.refreshNow();
-            Toast.makeText(this, "앱 목록 · 지도 갱신됨", Toast.LENGTH_SHORT).show();
-        });
-        LinearLayout.LayoutParams raLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f);
-        raLp.leftMargin = dp(10);
-        qRow.addView(refAppsBtn, raLp);
-
-        Button roleBtn = makeFlatBtn("기본 전화앱", getColor(R.color.bg_button), getColor(R.color.text_primary), 13);
-        roleBtn.setOnClickListener(v -> requestDialerRole());
-        LinearLayout.LayoutParams rlLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f);
-        rlLp.leftMargin = dp(10);
-        qRow.addView(roleBtn, rlLp);
-
-        Button homeRoleBtn = makeFlatBtn("기본 홈 런처", getColor(R.color.bg_button), getColor(R.color.text_primary), 13);
-        homeRoleBtn.setOnClickListener(v -> requestHomeRole());
-        LinearLayout.LayoutParams hlLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f);
-        hlLp.leftMargin = dp(10);
-        qRow.addView(homeRoleBtn, hlLp);
-
-        Button navSetBtn = makeFlatBtn("내비게이션 설정", getColor(R.color.accent_soft), getColor(R.color.accent), 13);
-        navSetBtn.setOnClickListener(v -> {
-            Intent ni = new Intent(this, ExternalAppActivity.class);
-            ni.putExtra(ExternalAppActivity.EXTRA_PKG, HeadunitPrefs.NAVER_MAP_PKG);
-            ni.putExtra(ExternalAppActivity.EXTRA_LABEL, "네이버지도");
-            ni.putExtra(ExternalAppActivity.EXTRA_OPEN_NAV_SETTINGS, true);
-            ni.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
-            startActivity(ni);
-        });
-        LinearLayout.LayoutParams nsLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f);
-        nsLp.leftMargin = dp(10);
-        qRow.addView(navSetBtn, nsLp);
-        card.addView(qRow, qLp);
         sv.addView(card);
         return sv;
     }
@@ -2946,13 +3270,54 @@ public class MainActivity extends Activity implements MediaBridge.Listener, Call
     private View buildSetDiagPane() {
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
-        card.setBackgroundResource(R.drawable.bg_ccnc_card);
-        card.setPadding(dp(18), dp(14), dp(18), dp(14));
+        card.setBackgroundColor(Color.BLACK);
+        card.setPadding(dp(24), dp(12), dp(20), dp(14));
+
+        // System quick actions (moved cleanly out of Map tab)
+        LinearLayout sysRow = new LinearLayout(this);
+        sysRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams qLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(40));
+        qLp.bottomMargin = dp(10);
+        mKeepScreenBtn = makeFlatBtn("화면 유지 ON", getColor(R.color.bg_button), getColor(R.color.text_primary), 12.0f);
+        mKeepScreenBtn.setOnClickListener(v -> toggleKeepScreenOn());
+        sysRow.addView(mKeepScreenBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+
+        Button refAppsBtn = makeFlatBtn("앱 새로고침", getColor(R.color.bg_button), getColor(R.color.text_primary), 12.0f);
+        refAppsBtn.setOnClickListener(v -> {
+            loadInstalledAppsAsync();
+            if (mMapCardView != null) mMapCardView.refreshNow();
+            Toast.makeText(this, "앱 목록 · 지도 갱신됨", Toast.LENGTH_SHORT).show();
+        });
+        LinearLayout.LayoutParams raLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f);
+        raLp.leftMargin = dp(8);
+        sysRow.addView(refAppsBtn, raLp);
+
+        Button roleBtn = makeFlatBtn("기본 전화앱", getColor(R.color.bg_button), getColor(R.color.text_primary), 12.0f);
+        roleBtn.setOnClickListener(v -> requestDialerRole());
+        LinearLayout.LayoutParams rlLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f);
+        rlLp.leftMargin = dp(8);
+        sysRow.addView(roleBtn, rlLp);
+
+        Button homeRoleBtn = makeFlatBtn("기본 홈 런처", getColor(R.color.bg_button), getColor(R.color.text_primary), 12.0f);
+        homeRoleBtn.setOnClickListener(v -> requestHomeRole());
+        LinearLayout.LayoutParams hlLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f);
+        hlLp.leftMargin = dp(8);
+        sysRow.addView(homeRoleBtn, hlLp);
+
+        Button sysUiBtn = makeFlatBtn("SystemUI 재시작", getColor(R.color.bg_button), getColor(R.color.accent), 11.5f);
+        sysUiBtn.setOnClickListener(v -> {
+            TouchBeep.play(this);
+            restartSystemUi();
+        });
+        LinearLayout.LayoutParams suLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1.12f);
+        suLp.leftMargin = dp(8);
+        sysRow.addView(sysUiBtn, suLp);
+        card.addView(sysRow, qLp);
 
         // GitHub Auto-Update section
         LinearLayout updBox = new LinearLayout(this);
         updBox.setOrientation(LinearLayout.VERTICAL);
-        updBox.setBackground(roundRect(0x162A3644, dp(10), getColor(R.color.stroke_subtle), 1));
+        updBox.setBackground(roundRect(getColor(R.color.bg_card), dp(8), Color.TRANSPARENT, 0));
         updBox.setPadding(dp(14), dp(10), dp(14), dp(10));
 
         LinearLayout updHdr = new LinearLayout(this);
@@ -3053,14 +3418,17 @@ public class MainActivity extends Activity implements MediaBridge.Listener, Call
 
     private void selectSettingsTab(int idx) {
         mSetTab = idx;
-        String[] titles = {"기기 연결", "오디오 코덱", "자동 연결", "화면 · 지도", "진단 · 업데이트"};
+        String[] titles = {"기기 연결", "내비게이션", "디스플레이", "사운드", "자동 연결", "블루투스 정보", "시스템 · 진단"};
         if (mSetHeaderTitle != null) mSetHeaderTitle.setText(titles[idx]);
         for (int i = 0; i < mSetPanes.length; i++) {
             boolean on = (i == idx);
             mSetPanes[i].setVisibility(on ? View.VISIBLE : View.GONE);
             mSetNavBars[i].setVisibility(on ? View.VISIBLE : View.INVISIBLE);
-            mSetNavTexts[i].setTextColor(on ? getColor(R.color.accent) : getColor(R.color.text_secondary));
-            mSetNavRows[i].setBackgroundColor(on ? 0x1684C2CC : Color.TRANSPARENT);
+            mSetNavTexts[i].setTextColor(on ? 0xFF32AFDC : 0xFFA4B0BC);
+            mSetNavRows[i].setBackgroundColor(Color.TRANSPARENT);
+        }
+        if (mSetDevicesDockBtns != null) {
+            mSetDevicesDockBtns.setVisibility(idx == SET_TAB_DEVICES ? View.VISIBLE : View.GONE);
         }
         refreshSettingsData(false);
     }
@@ -3070,7 +3438,7 @@ public class MainActivity extends Activity implements MediaBridge.Listener, Call
     // =========================================================================
     private View buildSubHeader(String title, TextView clockTime, TextView clockAmPm, View extraBadge) {
         FrameLayout top = new FrameLayout(this);
-        top.setPadding(dp(16), dp(6), dp(18), dp(2));
+        top.setPadding(dp(24), dp(8), dp(24), dp(4));
 
         LinearLayout left = new LinearLayout(this);
         left.setOrientation(LinearLayout.HORIZONTAL);
@@ -3082,7 +3450,7 @@ public class MainActivity extends Activity implements MediaBridge.Listener, Call
         tv.setTag("sub_title");
         tv.setText(title);
         tv.setTextColor(getColor(R.color.text_primary));
-        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 23);
         LinearLayout.LayoutParams tLp = wrap();
         tLp.leftMargin = dp(8);
         left.addView(tv, tLp);
@@ -3105,67 +3473,90 @@ public class MainActivity extends Activity implements MediaBridge.Listener, Call
         top.addView(right, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.END | Gravity.CENTER_VERTICAL));
 
-        top.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(42)));
+        top.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(52)));
         return top;
     }
 
-    private View buildCcncBottomBar(View centerTabs, View[] outMiniViews) {
+    private View buildCcncBottomBar(View centerTabs, View[] outMiniViews, boolean floatingSplit, int barFill) {
         FrameLayout bar = new FrameLayout(this);
-        bar.setBackgroundColor(getColor(R.color.bg_bottom_bar));
+        bar.setBackgroundColor(floatingSplit ? 0xFF000000 : barFill);
 
-        View topLine = new View(this);
-        topLine.setBackgroundColor(0x1FFFFFFF);
-        bar.addView(topLine, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1), Gravity.TOP));
+        if (!floatingSplit) {
+            View topLine = new View(this);
+            topLine.setBackgroundColor(0x18FFFFFF);
+            bar.addView(topLine, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1), Gravity.TOP));
+        }
 
-        // Left: < Back | Home | Menu (wide 76dp touch targets for easy driving access)
+        // Left: < Back | Home | Menu (wide 98dp touch targets = ~306dp pill matching official ccNC 314dp)
         LinearLayout nav = new LinearLayout(this);
         nav.setOrientation(LinearLayout.HORIZONTAL);
         nav.setGravity(Gravity.CENTER_VERTICAL);
-        nav.setPadding(dp(4), 0, 0, 0);
+        nav.setPadding(dp(6), 0, floatingSplit ? dp(8) : 0, 0);
+        if (floatingSplit) {
+            GradientDrawable leftPill = new GradientDrawable();
+            leftPill.setColor(barFill);
+            leftPill.setCornerRadii(new float[]{0, 0, dp(12), dp(12), 0, 0, 0, 0});
+            nav.setBackground(leftPill);
+        }
 
-        ImageButton back = makeBareIconBtn(R.drawable.ic_ccnc_back, 25, 12);
+        ImageButton back = makeBareIconBtn(R.drawable.ic_ccnc_back, 35, 13);
         back.setOnClickListener(v -> showScreen(SCR_HOME));
-        nav.addView(back, new LinearLayout.LayoutParams(dp(76), ViewGroup.LayoutParams.MATCH_PARENT));
+        nav.addView(back, new LinearLayout.LayoutParams(dp(98), ViewGroup.LayoutParams.MATCH_PARENT));
 
-        ImageButton home = makeBareIconBtn(R.drawable.ic_ccnc_home, 25, 12);
+        ImageButton home = makeBareIconBtn(R.drawable.ic_ccnc_home, 35, 13);
         home.setOnClickListener(v -> showScreen(SCR_HOME));
-        nav.addView(home, new LinearLayout.LayoutParams(dp(76), ViewGroup.LayoutParams.MATCH_PARENT));
+        nav.addView(home, new LinearLayout.LayoutParams(dp(98), ViewGroup.LayoutParams.MATCH_PARENT));
 
-        ImageButton menu = makeBareIconBtn(R.drawable.ic_ccnc_menu, 25, 12);
-        menu.setOnClickListener(v -> {
+        ImageButton menu = makeBareIconBtn(R.drawable.ic_ccnc_menu, 35, 13);
+        NavBridgeService.attachMenuLongPress(menu, () -> {
+            TouchBeep.play(this);
             showScreen(SCR_SETTINGS);
             selectSettingsTab(SET_TAB_DEVICES);
         });
-        nav.addView(menu, new LinearLayout.LayoutParams(dp(76), ViewGroup.LayoutParams.MATCH_PARENT));
+        nav.addView(menu, new LinearLayout.LayoutParams(dp(98), ViewGroup.LayoutParams.MATCH_PARENT));
 
         bar.addView(nav, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.START | Gravity.CENTER_VERTICAL));
 
         if (centerTabs != null) {
-            bar.addView(centerTabs, new FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, dp(36), Gravity.CENTER));
+            FrameLayout.LayoutParams ctLp = new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, floatingSplit ? dp(46) : dp(38), Gravity.CENTER);
+            if (floatingSplit) {
+                ctLp.gravity = Gravity.CENTER_HORIZONTAL | Gravity.BOTTOM;
+                ctLp.bottomMargin = dp(4);
+            }
+            bar.addView(centerTabs, ctLp);
         }
 
-        // Right: mini now-playing media bar (Art + Title + Play/Pause + Next)
+        // Right: mini now-playing media bar (Art + Title + Play/Pause + Next preserved per user request)
         LinearLayout mini = new LinearLayout(this);
         mini.setOrientation(LinearLayout.HORIZONTAL);
         mini.setGravity(Gravity.CENTER_VERTICAL);
-        mini.setBackgroundColor(0xFF141C24);
-        mini.setPadding(dp(6), 0, dp(6), 0);
+        if (floatingSplit) {
+            GradientDrawable rightPill = new GradientDrawable();
+            rightPill.setColor(barFill);
+            rightPill.setCornerRadii(new float[]{dp(12), dp(12), 0, 0, 0, 0, 0, 0});
+            mini.setBackground(rightPill);
+        } else {
+            mini.setBackgroundColor(Color.TRANSPARENT);
+        }
+        mini.setPadding(dp(8), 0, dp(6), 0);
         mini.setOnClickListener(v -> showScreen(SCR_MEDIA));
 
         ImageView mArt = new ImageView(this);
         mArt.setScaleType(ImageView.ScaleType.CENTER_CROP);
         mArt.setImageResource(R.drawable.ic_launcher);
-        mini.addView(mArt, new LinearLayout.LayoutParams(dp(36), dp(36)));
+        mArt.setClipToOutline(true);
+        mArt.setOutlineProvider(roundOutline(4));
+        mini.addView(mArt, new LinearLayout.LayoutParams(dp(38), dp(38)));
 
         TextView mTitle = new TextView(this);
         mTitle.setText(mCurTitle);
         mTitle.setTextColor(getColor(R.color.text_primary));
-        mTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        mTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
         mTitle.setMaxLines(1);
         mTitle.setEllipsize(TextUtils.TruncateAt.END);
-        LinearLayout.LayoutParams mtLp = new LinearLayout.LayoutParams(dp(132), ViewGroup.LayoutParams.WRAP_CONTENT);
+        LinearLayout.LayoutParams mtLp = new LinearLayout.LayoutParams(dp(136), ViewGroup.LayoutParams.WRAP_CONTENT);
         mtLp.leftMargin = dp(8);
         mini.addView(mTitle, mtLp);
 
@@ -3193,6 +3584,9 @@ public class MainActivity extends Activity implements MediaBridge.Listener, Call
         mMediaScreen.setVisibility(screen == SCR_MEDIA ? View.VISIBLE : View.GONE);
         mPhoneScreen.setVisibility(screen == SCR_PHONE ? View.VISIBLE : View.GONE);
         mSettingsScreen.setVisibility(screen == SCR_SETTINGS ? View.VISIBLE : View.GONE);
+        if (mExtAppsScreen != null) {
+            mExtAppsScreen.setVisibility(screen == SCR_EXT_APPS ? View.VISIBLE : View.GONE);
+        }
 
         if (screen == SCR_HOME) {
             if (mMapCardView != null) mMapCardView.invalidate();
@@ -3337,6 +3731,7 @@ public class MainActivity extends Activity implements MediaBridge.Listener, Call
         setClockPair(mMediaClockTime, mMediaClockAmPm, t, ap);
         setClockPair(mPhoneClockTime, mPhoneClockAmPm, t, ap);
         setClockPair(mSetClockTime, mSetClockAmPm, t, ap);
+        setClockPair(mExtAppsClockTime, mExtAppsClockAmPm, t, ap);
         if (mHomeDateView != null) mHomeDateView.setText(dt);
     }
 
@@ -3398,10 +3793,18 @@ public class MainActivity extends Activity implements MediaBridge.Listener, Call
     }
 
     private void refreshCodecUiAsync() {
-        mBg.execute(() -> {
-            DeviceStatusProbe.LiveBtInfo info = DeviceStatusProbe.queryLiveBtInfo();
-            mMain.post(() -> applyCodecUi(info));
-        });
+        if (mDestroyed || mBg.isShutdown() || mBg.isTerminated()) return;
+        try {
+            mBg.execute(() -> {
+                if (mDestroyed) return;
+                DeviceStatusProbe.LiveBtInfo info = DeviceStatusProbe.queryLiveBtInfo();
+                if (!mDestroyed) {
+                    mMain.post(() -> {
+                        if (!mDestroyed) applyCodecUi(info);
+                    });
+                }
+            });
+        } catch (java.util.concurrent.RejectedExecutionException ignored) {}
     }
 
     private void applyCodecUi(DeviceStatusProbe.LiveBtInfo info) {
@@ -3476,7 +3879,7 @@ public class MainActivity extends Activity implements MediaBridge.Listener, Call
         refreshMapSettingsLabels();
         updateAutoConnUi();
         refreshUpdateUi();
-        if (mSetTab == SET_TAB_CODEC || mSetTab == SET_TAB_DIAG) {
+        if (mSetTab == SET_TAB_SOUND || mSetTab == SET_TAB_DIAG) {
             mBg.execute(() -> {
                 DeviceStatusProbe.LiveBtInfo info = DeviceStatusProbe.queryLiveBtInfo();
                 String summary = (mSetTab == SET_TAB_DIAG) ? DeviceStatusProbe.collectSummary(this) : null;
@@ -3918,39 +4321,45 @@ public class MainActivity extends Activity implements MediaBridge.Listener, Call
             final String name = d.getName() != null ? d.getName() : mac;
             final boolean autoOn = AutoConnectService.isMacEnabled(this, mac);
 
-            // ccNC numbered Device Connection row (ref image 3!)
+            // ccNC numbered Device Connection row (pure black, matching D-settings_connection_connect.png)
             if (mBondedListBox != null) {
                 LinearLayout row = new LinearLayout(this);
                 row.setOrientation(LinearLayout.HORIZONTAL);
                 row.setGravity(Gravity.CENTER_VERTICAL);
-                row.setPadding(dp(12), dp(14), dp(10), dp(14));
-                row.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[]{0xFF0E141C, 0xFF0E141C}));
+                row.setPadding(dp(12), dp(15), dp(10), dp(15));
+                row.setBackgroundColor(Color.TRANSPARENT);
 
                 TextView idxTv = new TextView(this);
                 idxTv.setText(String.valueOf(num++));
                 idxTv.setTextColor(getColor(R.color.text_secondary));
-                idxTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
-                idxTv.setMinWidth(dp(24));
+                idxTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20);
+                idxTv.setMinWidth(dp(30));
                 row.addView(idxTv, wrap());
 
                 TextView nameTv = new TextView(this);
                 nameTv.setText(name);
-                nameTv.setTextColor(hfpOn ? getColor(R.color.accent) : getColor(R.color.text_primary));
-                nameTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+                nameTv.setTextColor(hfpOn ? 0xFF32AFDC : getColor(R.color.text_primary));
+                nameTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 22);
                 row.addView(nameTv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-                // HFP & A2DP badges (matching ref image 3 item ①!)
-                row.addView(makeProfileChip(R.drawable.ic_ccnc_phone_outline, hfpOn));
-                LinearLayout.LayoutParams mChipLp = wrap();
-                mChipLp.leftMargin = dp(6);
-                row.addView(makeProfileChip(R.drawable.ic_media, mMediaConnected), mChipLp);
-
-                Button connBtn = makeFlatBtn("연결", getColor(R.color.bg_button), getColor(R.color.text_primary), 12);
-                connBtn.setOnClickListener(v -> {
+                // HFP & A2DP badges + borderless ≡ menu icon (matches official D-settings_connection_connect.png ①!)
+                row.setOnClickListener(v -> {
+                    TouchBeep.play(this);
                     AutoConnectService.connectNow(this, mac);
                     Toast.makeText(this, name + " 연결 시도 중...", Toast.LENGTH_SHORT).show();
                 });
-                row.addView(connBtn, marginLeft(dp(10)));
+                row.addView(makeProfileChip(R.drawable.ic_ccnc_phone_outline, hfpOn));
+                LinearLayout.LayoutParams mChipLp = new LinearLayout.LayoutParams(dp(56), dp(42));
+                mChipLp.leftMargin = dp(8);
+                row.addView(makeProfileChip(R.drawable.ic_media, mMediaConnected), mChipLp);
+
+                ImageView rowMenu = new ImageView(this);
+                rowMenu.setImageResource(R.drawable.ic_ccnc_menu);
+                rowMenu.setColorFilter(0xFF9AA8B6);
+                rowMenu.setPadding(dp(10), dp(10), dp(6), dp(10));
+                LinearLayout.LayoutParams rmLp = new LinearLayout.LayoutParams(dp(40), dp(40));
+                rmLp.leftMargin = dp(10);
+                row.addView(rowMenu, rmLp);
 
                 mBondedListBox.addView(row, matchWrap());
                 View div = new View(this);
@@ -4005,12 +4414,12 @@ public class MainActivity extends Activity implements MediaBridge.Listener, Call
     private View makeProfileChip(int iconRes, boolean active) {
         LinearLayout c = new LinearLayout(this);
         c.setGravity(Gravity.CENTER);
-        c.setBackground(roundRect(active ? 0xFF475D6E : 0xFF1A222B, dp(4), active ? 0x668FC5CF : 0x22FFFFFF, 1));
-        c.setPadding(dp(8), dp(6), dp(8), dp(6));
+        c.setBackground(roundRect(active ? 0xFF1B7D99 : 0xFF232A32, dp(6), Color.TRANSPARENT, 0));
         ImageView iv = new ImageView(this);
         iv.setImageResource(iconRes);
         iv.setColorFilter(active ? Color.WHITE : getColor(R.color.text_muted));
-        c.addView(iv, new LinearLayout.LayoutParams(dp(16), dp(16)));
+        c.addView(iv, new LinearLayout.LayoutParams(dp(20), dp(20)));
+        c.setLayoutParams(new LinearLayout.LayoutParams(dp(56), dp(42)));
         return c;
     }
 
@@ -4479,8 +4888,8 @@ public class MainActivity extends Activity implements MediaBridge.Listener, Call
         slRow.addView(plusBtn, wrap());
         panel.addView(slRow, srLp);
 
-        int[][] presetRows = {{0, 280, 320, 360}, {400, 450, 500, 560}};
-        String[][] presetLabels = {{"시스템 기본", "280", "320", "360"}, {"400", "450", "500", "560"}};
+        int[][] presetRows = {{0, 120, 160, 200}, {240, 320, 400, 480}};
+        String[][] presetLabels = {{"시스템 기본", "120", "160", "200"}, {"240", "320", "400", "480"}};
         for (int r = 0; r < presetRows.length; r++) {
             LinearLayout pr = new LinearLayout(this);
             pr.setOrientation(LinearLayout.HORIZONTAL);
@@ -4673,6 +5082,26 @@ public class MainActivity extends Activity implements MediaBridge.Listener, Call
         }
     }
 
+    private void restartSystemUi() {
+        Toast.makeText(this, "SystemUI 재시작 중...", Toast.LENGTH_SHORT).show();
+        mBg.execute(() -> {
+            int code = -1;
+            String err = null;
+            try {
+                Process p = new ProcessBuilder("su", "-c",
+                        "killall com.android.systemui || pkill -x com.android.systemui")
+                        .redirectErrorStream(true).start();
+                code = p.waitFor();
+            } catch (Throwable t) {
+                err = t.getMessage();
+            }
+            if (code != 0) {
+                final String msg = err != null ? err : ("종료 코드 " + code);
+                mMain.post(() -> Toast.makeText(this, "SystemUI 재시작 실패: " + msg, Toast.LENGTH_SHORT).show());
+            }
+        });
+    }
+
     private void requestDialerRole() {
         RoleManager rm = getSystemService(RoleManager.class);
         if (rm == null || !rm.isRoleAvailable(RoleManager.ROLE_DIALER)) {
@@ -4766,9 +5195,9 @@ public class MainActivity extends Activity implements MediaBridge.Listener, Call
             else mHomeArtView.setImageResource(R.drawable.ic_launcher);
         }
         if (mHomeMediaArtBg != null) {
-            int topTint = art != null ? extractDominantTint(art) : 0xFF1F2833;
+            int topTint = art != null ? extractDominantTint(art) : 0xFF282C2B;
             mHomeMediaArtBg.setBackground(new GradientDrawable(
-                    GradientDrawable.Orientation.TOP_BOTTOM, new int[]{topTint, 0xFF0E141C}));
+                    GradientDrawable.Orientation.LEFT_RIGHT, new int[]{topTint, 0xFF15191F}));
         }
 
         // Full Media screen
@@ -4783,10 +5212,10 @@ public class MainActivity extends Activity implements MediaBridge.Listener, Call
         }
         if (mDurView != null) mDurView.setText(formatMs(durationMs));
         if (mMediaAmbientBg != null) {
-            int edgeTint = art != null ? extractDominantTint(art) : 0xFF282430;
+            int edgeTint = art != null ? extractDominantTint(art) : 0xFF2A2934;
             mMediaAmbientBg.setBackground(new GradientDrawable(
                     GradientDrawable.Orientation.BL_TR,
-                    new int[]{0xFF0E161F, 0xFF17202B, edgeTint}));
+                    new int[]{0xFF111B24, 0xFF1A2530, edgeTint}));
         }
         if (mMediaQueueCountRow != null && mMediaQueueCountView != null) {
             String ql = mMediaBridge != null ? mMediaBridge.getQueuePositionLabel() : "";
@@ -4817,6 +5246,7 @@ public class MainActivity extends Activity implements MediaBridge.Listener, Call
         // Mini-players on bottom bar
         updateMiniPlayer(mMediaMiniArt, mMediaMiniTitle, title, art);
         updateMiniPlayer(mPhoneMiniArt, mPhoneMiniTitle, title, art);
+        updateMiniPlayer(mExtAppsMiniArt, mExtAppsMiniTitle, title, art);
         updateMiniPlayer(mSetMiniArt, mSetMiniTitle, title, art);
         updatePlaybackProgress();
     }
@@ -4831,13 +5261,31 @@ public class MainActivity extends Activity implements MediaBridge.Listener, Call
 
     private int extractDominantTint(Bitmap bmp) {
         try {
-            int p = bmp.getPixel(bmp.getWidth() / 2, bmp.getHeight() / 2);
-            int r = (int) (Color.red(p) * 0.36f);
-            int g = (int) (Color.green(p) * 0.36f);
-            int b = (int) (Color.blue(p) * 0.36f);
-            return Color.rgb(Math.max(18, r), Math.max(22, g), Math.max(28, b));
+            // Average a 4x4 grid and blend subtly (22%) into ccNC cool slate-navy
+            long sr = 0, sg = 0, sb = 0;
+            int count = 0;
+            int w = bmp.getWidth(), h = bmp.getHeight();
+            for (int yi = 1; yi <= 4; yi++) {
+                int y = Math.min(h - 1, h * yi / 5);
+                for (int xi = 1; xi <= 4; xi++) {
+                    int x = Math.min(w - 1, w * xi / 5);
+                    int p = bmp.getPixel(x, y);
+                    sr += Color.red(p);
+                    sg += Color.green(p);
+                    sb += Color.blue(p);
+                    count++;
+                }
+            }
+            float ar = sr / (float) count;
+            float ag = sg / (float) count;
+            float ab = sb / (float) count;
+            // Base slate: (34, 42, 54), blend 22% of downscaled album art average
+            int r = Math.round(34f * 0.78f + ar * 0.22f);
+            int g = Math.round(42f * 0.78f + ag * 0.22f);
+            int b = Math.round(54f * 0.78f + ab * 0.22f);
+            return Color.rgb(Math.min(72, Math.max(20, r)), Math.min(72, Math.max(24, g)), Math.min(82, Math.max(32, b)));
         } catch (Throwable ignored) {
-            return 0xFF1F2833;
+            return 0xFF222A36;
         }
     }
 
@@ -4852,6 +5300,7 @@ public class MainActivity extends Activity implements MediaBridge.Listener, Call
         if (mPlayPauseBtn != null) mPlayPauseBtn.setImageResource(iconRes);
         if (mMediaMiniPlayBtn != null) mMediaMiniPlayBtn.setImageResource(iconRes);
         if (mPhoneMiniPlayBtn != null) mPhoneMiniPlayBtn.setImageResource(iconRes);
+        if (mExtAppsMiniPlayBtn != null) mExtAppsMiniPlayBtn.setImageResource(iconRes);
         if (mSetMiniPlayBtn != null) mSetMiniPlayBtn.setImageResource(iconRes);
 
         if (mPlayStatePill != null) {
@@ -4941,7 +5390,7 @@ public class MainActivity extends Activity implements MediaBridge.Listener, Call
     }
 
     private void styleBottomTabPill(LinearLayout p, boolean active) {
-        p.setBackground(roundRect(active ? 0xFF53697A : Color.TRANSPARENT, dp(999), Color.TRANSPARENT, 0));
+        p.setBackground(roundRect(active ? 0xFF5B6C7B : Color.TRANSPARENT, dp(999), Color.TRANSPARENT, 0));
         ImageView iv = p.findViewWithTag("tab_icon");
         if (iv != null) iv.setColorFilter(active ? Color.WHITE : getColor(R.color.text_secondary));
     }
@@ -5031,9 +5480,9 @@ public class MainActivity extends Activity implements MediaBridge.Listener, Call
     private GradientDrawable makeAppCardBg(int topColor) {
         GradientDrawable d = new GradientDrawable(
                 GradientDrawable.Orientation.TL_BR,
-                new int[]{topColor, 0xFF0A0F15, 0xFF070A0F});
+                new int[]{topColor, 0xFF10161D, 0xFF0B1016});
         d.setCornerRadius(dp(8));
-        d.setStroke(dp(1), 0x24FFFFFF);
+        d.setStroke(dp(1), 0x0EFFFFFF);
         return d;
     }
 

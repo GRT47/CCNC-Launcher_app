@@ -70,6 +70,7 @@ public final class MediaBridge {
     private final Map<MediaSession.Token, MediaController> mLocalControllers = new HashMap<>();
     private final Map<MediaSession.Token, MediaController.Callback> mLocalCallbacks = new HashMap<>();
     private final Map<MediaSession.Token, Long> mLastPlayingMs = new HashMap<>();
+    private final Map<MediaSession.Token, Boolean> mWasPlaying = new HashMap<>();
 
     private MediaController mActiveController;
     private boolean mActiveIsLocal = false;
@@ -78,6 +79,7 @@ public final class MediaBridge {
     private PlaybackState mLastState;
     private String mLastArtUri;
     private Bitmap mLastArt;
+    private String mLastArtTrackKey = "";
     private String mLastTitle = "재생 중인 미디어 없음";
     private String mLastArtist = "메인폰 또는 이 기기에서 음악을 재생하세요";
     private String mLastAlbum = "";
@@ -95,8 +97,8 @@ public final class MediaBridge {
     private final MediaController.Callback mBtControllerCb = new MediaController.Callback() {
         @Override
         public void onPlaybackStateChanged(PlaybackState state) {
-            if (mBtController != null && isPlayingState(state)) {
-                mLastPlayingMs.put(mBtController.getSessionToken(), System.currentTimeMillis());
+            if (mBtController != null) {
+                markPlaybackTransition(mBtController.getSessionToken(), state);
             }
             pickBestController(false);
             if (mActiveController == mBtController) {
@@ -353,6 +355,7 @@ public final class MediaBridge {
                     try { e.getValue().unregisterCallback(cb); } catch (Throwable ignored) {}
                 }
                 mLastPlayingMs.remove(e.getKey());
+                mWasPlaying.remove(e.getKey());
                 it.remove();
             }
         }
@@ -363,15 +366,11 @@ public final class MediaBridge {
             MediaController mc = e.getValue();
             if (mLocalControllers.containsKey(tok)) continue;
             mLocalControllers.put(tok, mc);
-            if (isPlayingState(mc.getPlaybackState())) {
-                mLastPlayingMs.put(tok, System.currentTimeMillis());
-            }
+            markPlaybackTransition(tok, mc.getPlaybackState());
             MediaController.Callback cb = new MediaController.Callback() {
                 @Override
                 public void onPlaybackStateChanged(PlaybackState state) {
-                    if (isPlayingState(state)) {
-                        mLastPlayingMs.put(tok, System.currentTimeMillis());
-                    }
+                    markPlaybackTransition(tok, state);
                     pickBestController(false);
                     if (mActiveController == mc) {
                         mLastState = state;
@@ -384,6 +383,10 @@ public final class MediaBridge {
                     pickBestController(false);
                     if (mActiveController == mc) {
                         dispatchMetadata(metadata);
+                    } else if (mActiveController != null
+                            && sameTrack(mActiveController.getMetadata(), metadata)
+                            && !hasCoverArt(mActiveController.getMetadata())) {
+                        dispatchMetadata(mActiveController.getMetadata());
                     }
                 }
 
@@ -392,6 +395,7 @@ public final class MediaBridge {
                     mLocalControllers.remove(tok);
                     mLocalCallbacks.remove(tok);
                     mLastPlayingMs.remove(tok);
+                    mWasPlaying.remove(tok);
                     pickBestController(true);
                 }
             };
@@ -412,19 +416,62 @@ public final class MediaBridge {
         if (mBtController != null) candidates.add(mBtController);
         candidates.addAll(mLocalControllers.values());
 
-        MediaController bestPlaying = null;
-        long bestPlayTs = -1L;
+        List<MediaController> playingCandidates = new ArrayList<>();
         for (MediaController mc : candidates) {
             if (isPlayingState(mc.getPlaybackState())) {
-                long ts = mLastPlayingMs.getOrDefault(mc.getSessionToken(), 0L);
-                if (bestPlaying == null || ts >= bestPlayTs) {
-                    bestPlaying = mc;
-                    bestPlayTs = ts;
-                }
+                playingCandidates.add(mc);
             }
         }
 
-        MediaController chosen = bestPlaying;
+        MediaController chosen = null;
+        if (!playingCandidates.isEmpty()) {
+            MediaController cur = (mActiveController != null && playingCandidates.contains(mActiveController))
+                    ? mActiveController : null;
+            if (cur != null) {
+                chosen = cur;
+                String curKey = trackKey(cur.getMetadata());
+                boolean curArt = hasCoverArt(cur.getMetadata());
+                long curTs = mLastPlayingMs.getOrDefault(cur.getSessionToken(), 0L);
+                for (MediaController mc : playingCandidates) {
+                    if (mc == cur) continue;
+                    String mcKey = trackKey(mc.getMetadata());
+                    boolean mcArt = hasCoverArt(mc.getMetadata());
+                    boolean sameSong = !curKey.isEmpty() && curKey.equals(mcKey);
+                    if (sameSong) {
+                        // Same song reported by both Spotify Connect & AVRCP: lock onto the one with cover art.
+                        if (!curArt && mcArt) {
+                            chosen = mc;
+                            curKey = mcKey;
+                            curArt = true;
+                            curTs = mLastPlayingMs.getOrDefault(mc.getSessionToken(), 0L);
+                        }
+                    } else {
+                        long mcTs = mLastPlayingMs.getOrDefault(mc.getSessionToken(), 0L);
+                        if (mcTs > curTs + 500L) {
+                            chosen = mc;
+                            curKey = mcKey;
+                            curArt = mcArt;
+                            curTs = mcTs;
+                        }
+                    }
+                }
+            } else {
+                long bestPlayTs = -1L;
+                boolean bestArt = false;
+                for (MediaController mc : playingCandidates) {
+                    long ts = mLastPlayingMs.getOrDefault(mc.getSessionToken(), 0L);
+                    boolean art = hasCoverArt(mc.getMetadata());
+                    if (chosen == null
+                            || (art && !bestArt && sameTrack(chosen.getMetadata(), mc.getMetadata()))
+                            || (!sameTrack(chosen.getMetadata(), mc.getMetadata()) && ts > bestPlayTs)
+                            || (ts == bestPlayTs && art && !bestArt)) {
+                        chosen = mc;
+                        bestPlayTs = ts;
+                        bestArt = art;
+                    }
+                }
+            }
+        }
         if (chosen == null && mActiveController != null && candidates.contains(mActiveController)
                 && hasUsefulMetadata(mActiveController.getMetadata())) {
             chosen = mActiveController;
@@ -503,15 +550,14 @@ public final class MediaBridge {
     private void attachBtController(MediaController controller) {
         detachBtController();
         mBtController = controller;
-        if (isPlayingState(controller.getPlaybackState())) {
-            mLastPlayingMs.put(controller.getSessionToken(), System.currentTimeMillis());
-        }
+        markPlaybackTransition(controller.getSessionToken(), controller.getPlaybackState());
         mBtController.registerCallback(mBtControllerCb, mMain);
     }
 
     private void detachBtController() {
         if (mBtController != null) {
             mLastPlayingMs.remove(mBtController.getSessionToken());
+            mWasPlaying.remove(mBtController.getSessionToken());
             try { mBtController.unregisterCallback(mBtControllerCb); } catch (Throwable ignored) {}
             mBtController = null;
         }
@@ -531,6 +577,7 @@ public final class MediaBridge {
                 try { e.getValue().unregisterCallback(cb); } catch (Throwable ignored) {}
             }
             mLastPlayingMs.remove(e.getKey());
+            mWasPlaying.remove(e.getKey());
         }
         mLocalCallbacks.clear();
         mLocalControllers.clear();
@@ -547,6 +594,7 @@ public final class MediaBridge {
         if (metadata == null) {
             mLastArtUri = null;
             mLastArt = null;
+            mLastArtTrackKey = "";
             mLastNoArtKey = "";
             mLastTitle = "재생 중인 미디어 없음";
             mLastArtist = "메인폰 또는 이 기기에서 음악을 재생하세요";
@@ -572,9 +620,11 @@ public final class MediaBridge {
             MediaDescription desc = metadata.getDescription();
             if (desc != null) embedded = desc.getIconBitmap();
         }
+        final String tk = trackKey(title, artist);
         if (embedded != null) {
             mLastArtUri = null;
             mLastArt = embedded;
+            mLastArtTrackKey = tk;
             mLastNoArtKey = "";
             final Bitmap art = embedded;
             Log.i(TAG, "Metadata art embedded: " + title + " (" + art.getWidth() + "x" + art.getHeight() + ")");
@@ -593,11 +643,29 @@ public final class MediaBridge {
         }
 
         if (empty(uriStr)) {
+            Bitmap siblingArt = findSiblingCoverArt(tk);
+            if (siblingArt != null) {
+                mLastNoArtKey = "";
+                mLastArtUri = null;
+                mLastArt = siblingArt;
+                mLastArtTrackKey = tk;
+                final Bitmap art = siblingArt;
+                Log.i(TAG, "Metadata art borrowed from matching session: " + title
+                        + " (" + art.getWidth() + "x" + art.getHeight() + ")");
+                mMain.post(() -> mListener.onMetadataChanged(title, artist, album, duration, art, "앨범커버 표시됨"));
+                return;
+            }
+            if (!tk.isEmpty() && tk.equals(mLastArtTrackKey) && mLastArt != null) {
+                final Bitmap kept = mLastArt;
+                mMain.post(() -> mListener.onMetadataChanged(title, artist, album, duration, kept, "앨범커버 유지됨"));
+                return;
+            }
             String noArtKey = title + "|" + artist + "|" + album + "|" + duration;
             boolean dup = noArtKey.equals(mLastNoArtKey);
             mLastNoArtKey = noArtKey;
             mLastArtUri = null;
             mLastArt = null;
+            mLastArtTrackKey = "";
             if (!dup) {
                 Log.i(TAG, "Metadata without cover art: " + title);
             }
@@ -608,6 +676,7 @@ public final class MediaBridge {
         mLastNoArtKey = "";
 
         if (uriStr.equals(mLastArtUri) && mLastArt != null) {
+            mLastArtTrackKey = tk;
             final Bitmap art = mLastArt;
             mMain.post(() -> mListener.onMetadataChanged(title, artist, album, duration, art, "앨범커버 표시됨"));
             return;
@@ -615,6 +684,7 @@ public final class MediaBridge {
         if (uriStr.equals(sCachedArtUri) && sCachedArt != null) {
             mLastArtUri = uriStr;
             mLastArt = sCachedArt;
+            mLastArtTrackKey = tk;
             final Bitmap art = sCachedArt;
             mMain.post(() -> mListener.onMetadataChanged(title, artist, album, duration, art, "앨범커버 표시됨"));
             return;
@@ -629,6 +699,7 @@ public final class MediaBridge {
             if (art != null) {
                 mLastArtUri = finalUri;
                 mLastArt = art;
+                mLastArtTrackKey = trackKey(mLastTitle, mLastArtist);
                 mMain.post(() -> mListener.onMetadataChanged(mLastTitle, mLastArtist, mLastAlbum, mLastDuration, art, "앨범커버 표시됨"));
             } else {
                 final String msg = err != null ? "앨범커버 로드 실패: " + err : "앨범커버 없음";
@@ -717,6 +788,78 @@ public final class MediaBridge {
         } catch (Throwable ignored) {
             return pkg;
         }
+    }
+
+    private void markPlaybackTransition(MediaSession.Token tok, PlaybackState st) {
+        if (tok == null) return;
+        boolean playing = isPlayingState(st);
+        boolean was = Boolean.TRUE.equals(mWasPlaying.put(tok, playing));
+        if (playing && !was) {
+            mLastPlayingMs.put(tok, System.currentTimeMillis());
+        } else if (playing && !mLastPlayingMs.containsKey(tok)) {
+            mLastPlayingMs.put(tok, System.currentTimeMillis());
+        }
+    }
+
+    private static String trackKey(MediaMetadata m) {
+        if (m == null) return "";
+        String t = m.getString(MediaMetadata.METADATA_KEY_TITLE);
+        String a = m.getString(MediaMetadata.METADATA_KEY_ARTIST);
+        return trackKey(t, a);
+    }
+
+    private static String trackKey(String title, String artist) {
+        String t = title != null ? title.trim().toLowerCase() : "";
+        String a = artist != null ? artist.trim().toLowerCase() : "";
+        if (t.isEmpty() || "제목 없음".equals(t)) return "";
+        return t + "|" + a;
+    }
+
+    private static boolean sameTrack(MediaMetadata a, MediaMetadata b) {
+        String ka = trackKey(a);
+        return !ka.isEmpty() && ka.equals(trackKey(b));
+    }
+
+    private Bitmap findSiblingCoverArt(String tk) {
+        if (empty(tk)) return null;
+        if (mBtController != null && mBtController != mActiveController) {
+            Bitmap b = extractMatchingEmbeddedArt(mBtController.getMetadata(), tk);
+            if (b != null) return b;
+        }
+        for (MediaController mc : mLocalControllers.values()) {
+            if (mc == null || mc == mActiveController) continue;
+            Bitmap b = extractMatchingEmbeddedArt(mc.getMetadata(), tk);
+            if (b != null) return b;
+        }
+        return null;
+    }
+
+    private static Bitmap extractMatchingEmbeddedArt(MediaMetadata m, String tk) {
+        if (m == null || !tk.equals(trackKey(m))) return null;
+        Bitmap b = m.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART);
+        if (b == null) b = m.getBitmap(MediaMetadata.METADATA_KEY_ART);
+        if (b == null) b = m.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON);
+        if (b == null) {
+            MediaDescription d = m.getDescription();
+            if (d != null) b = d.getIconBitmap();
+        }
+        return b;
+    }
+
+    private static boolean hasCoverArt(MediaMetadata m) {
+        if (m == null) return false;
+        if (m.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART) != null
+                || m.getBitmap(MediaMetadata.METADATA_KEY_ART) != null
+                || m.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON) != null) {
+            return true;
+        }
+        MediaDescription desc = m.getDescription();
+        if (desc != null && (desc.getIconBitmap() != null || desc.getIconUri() != null)) {
+            return true;
+        }
+        return !empty(m.getString(MediaMetadata.METADATA_KEY_ALBUM_ART_URI))
+                || !empty(m.getString(MediaMetadata.METADATA_KEY_ART_URI))
+                || !empty(m.getString(MediaMetadata.METADATA_KEY_DISPLAY_ICON_URI));
     }
 
     private static boolean hasUsefulMetadata(MediaMetadata m) {

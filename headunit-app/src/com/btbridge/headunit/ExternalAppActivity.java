@@ -5,6 +5,7 @@ import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.content.res.Configuration;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
@@ -89,6 +90,8 @@ public class ExternalAppActivity extends Activity
     private boolean mShowBuiltInDock = true;
     private boolean mFallbackDone = false;
 
+    private boolean mLastHudLogOn = false;
+    private String mLastHudLogReason = "";
     private FrameLayout mDisplayArea;
     private TextureView mTextureView;
     private Surface mExtSurface;
@@ -168,6 +171,10 @@ public class ExternalAppActivity extends Activity
     private TextView mRestoreHudChip;
 
     // Unified ccNC dock views
+    private View mDockTopLine;
+    private LinearLayout mDockLeftGroup;
+    private LinearLayout mDockMiniGroup;
+    private boolean mDockFloating = false;
     private ImageButton mNavBackBtn;
     private ImageButton mNavHomeBtn;
     private ImageButton mNavMenuBtn;
@@ -182,7 +189,10 @@ public class ExternalAppActivity extends Activity
     private CcncSearchOverlay mSearchOverlay;
     private CcncNavSettingsView mNavSettingsView;
     private boolean mOpenNavSettingsOnStart = false;
+    private boolean mNavSettingsFromLauncher = false;
     private boolean mWasRouteGuidance = false;
+    private boolean mLeftSafeForSearch = false;
+    private long mLastNavLaunchMs = 0L;
     private long mLastCancelMs = 0L;
     private boolean mReenterSafeScheduled = false;
     private int mReenterSafeAttempts = 0;
@@ -197,12 +207,67 @@ public class ExternalAppActivity extends Activity
         if (cur != null && (cur.active || cur.isRoutePreview || cur.drawerOpen)) return;
         if (mExtSurface == null || !mExtSurface.isValid() || mSurfW < 200 || mSurfH < 150) return;
         mReenterSafeAttempts++;
-        android.util.Log.i("BtHeadunitExt", "Re-entering Safe-Driving Mode after route cancel (attempt=" + mReenterSafeAttempts + ")");
+        reenterSafeDrivingNow("watchdog_attempt=" + mReenterSafeAttempts);
+    };
+
+    private void reenterSafeDrivingNow(String reason) {
+        mMain.removeCallbacks(mReenterSafeRunnable);
+        mReenterSafeScheduled = false;
+        if (isFinishing() || isDestroyed()) return;
+        if (!HeadunitPrefs.NAVER_MAP_PKG.equals(mPkg) || !HeadunitPrefs.isNaverSafeDriveEnabled(this)) return;
+        if (mExtSurface == null || !mExtSurface.isValid() || mSurfW < 200 || mSurfH < 150) return;
+        mLeftSafeForSearch = false;
+        mLastNavLaunchMs = SystemClock.uptimeMillis();
+        android.util.Log.i("BtHeadunitExt", "Re-entering Safe-Driving Mode (" + reason + ")");
         String safeUri = "nmap://navigation?appname=" + getPackageName();
         LiveDisplayBridge.openExtApp(ExternalAppActivity.this, mExtSurface,
                 mSurfW, mSurfH, effectiveTargetDpi(), HeadunitPrefs.NAVER_MAP_PKG, "", safeUri, true);
-        mMain.postDelayed(NavBridgeService::requestScan, 700L);
-    };
+        mMain.postDelayed(NavBridgeService::requestScan, 650L);
+    }
+
+    private void handleNavBackAction() {
+        if (mNavSettingsView != null && mNavSettingsView.isShowing()) {
+            mNavSettingsView.close();
+            if (mNavSettingsFromLauncher) {
+                mNavSettingsFromLauncher = false;
+                returnToHeadunit("nav");
+                return;
+            }
+            applyHudVisualPrefs();
+            NavBridgeService.requestScan();
+            return;
+        }
+        if (mSearchOverlay != null && mSearchOverlay.isShowing()) {
+            mSearchOverlay.handleBack();
+            return;
+        }
+        NavBridgeService.SafeDriveState st = NavBridgeService.getLastState();
+        if (mTempRevealOverlay) {
+            if (st != null && st.drawerOpen) {
+                LiveDisplayBridge.injectBack();
+                return;
+            }
+            mTempRevealOverlay = false;
+            mRevealSawLeave = false;
+            if (HeadunitPrefs.NAVER_MAP_PKG.equals(mPkg)
+                    && HeadunitPrefs.isNaverSafeDriveEnabled(this)
+                    && !NavBridgeService.isSafeDriveOrRouteActive()) {
+                mReenterSafeAttempts = 0;
+                reenterSafeDrivingNow("exit_reveal");
+            } else {
+                NavBridgeService.requestScan();
+            }
+            return;
+        }
+        // In Safe-Driving Mode, never let Back exit Naver Map into the phone Discovery/Explore screen.
+        if (HeadunitPrefs.NAVER_MAP_PKG.equals(mPkg)
+                && HeadunitPrefs.isNaverSafeDriveEnabled(this)
+                && (st == null || (!st.drawerOpen && !st.isRoutePreview))) {
+            returnToHeadunit(null);
+            return;
+        }
+        LiveDisplayBridge.injectBack();
+    }
     private boolean mSearchDockActive = false;
     private String mActiveDestName = "";
     private double mActiveDestLat = 0.0;
@@ -288,6 +353,15 @@ public class ExternalAppActivity extends Activity
         ctx.startActivity(i);
     }
 
+    private int mSysDensityDpi = 0;
+    private int mSysScreenW = 0;
+    private int mSysScreenH = 0;
+    private final Runnable mRecreateForConfig = () -> {
+        if (!isFinishing() && !isDestroyed()) {
+            recreate();
+        }
+    };
+
     @Override
     protected void attachBaseContext(Context newBase) {
         super.attachBaseContext(HeadunitPrefs.wrapWithDpi(newBase));
@@ -296,6 +370,10 @@ public class ExternalAppActivity extends Activity
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        Configuration sysCfg = getApplicationContext().getResources().getConfiguration();
+        mSysDensityDpi = sysCfg.densityDpi;
+        mSysScreenW = sysCfg.screenWidthDp;
+        mSysScreenH = sysCfg.screenHeightDp;
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         TouchBeep.init(this);
         readTargetIntent(getIntent());
@@ -307,17 +385,7 @@ public class ExternalAppActivity extends Activity
                 && HeadunitPrefs.isDockNoOverlapEnabled(this);
 
         if (Build.VERSION.SDK_INT >= 33) {
-            mBackCallback = () -> {
-                if (mNavSettingsView != null && mNavSettingsView.isShowing()) {
-                    mNavSettingsView.close();
-                    applyHudVisualPrefs();
-                    NavBridgeService.requestScan();
-                } else if (mSearchOverlay != null && mSearchOverlay.isShowing()) {
-                    mSearchOverlay.handleBack();
-                } else {
-                    LiveDisplayBridge.injectBack();
-                }
-            };
+            mBackCallback = this::handleNavBackAction;
         }
 
         setContentView(buildUi());
@@ -342,6 +410,14 @@ public class ExternalAppActivity extends Activity
             mShowBuiltInDock = wantDock;
             if (mDockBar != null) mDockBar.setVisibility(mShowBuiltInDock ? View.VISIBLE : View.GONE);
             OverlayDockService.setHostForeground(mShowBuiltInDock);
+        }
+        int wantDaBottom = displayAreaBottomMargin();
+        if (mDisplayArea != null && mDisplayArea.getLayoutParams() instanceof FrameLayout.LayoutParams) {
+            FrameLayout.LayoutParams daLp = (FrameLayout.LayoutParams) mDisplayArea.getLayoutParams();
+            if (daLp.bottomMargin != wantDaBottom) {
+                daLp.bottomMargin = wantDaBottom;
+                mDisplayArea.setLayoutParams(daLp);
+            }
         }
 
         mFallbackDone = false;
@@ -439,6 +515,7 @@ public class ExternalAppActivity extends Activity
 
     @Override
     protected void onDestroy() {
+        mMain.removeCallbacks(mRecreateForConfig);
         mMain.removeCallbacks(mHideLoadingFallback);
         mMain.removeCallbacks(mClockTick);
         mMain.removeCallbacks(mReenterSafeRunnable);
@@ -480,6 +557,21 @@ public class ExternalAppActivity extends Activity
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
         if (hasFocus) applyImmersiveMode();
+    }
+
+    @Override
+    public void onConfigurationChanged(Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        boolean changed = newConfig.densityDpi != mSysDensityDpi
+                || newConfig.screenWidthDp != mSysScreenW
+                || newConfig.screenHeightDp != mSysScreenH;
+        if (changed && !isFinishing() && !isDestroyed()) {
+            mSysDensityDpi = newConfig.densityDpi;
+            mSysScreenW = newConfig.screenWidthDp;
+            mSysScreenH = newConfig.screenHeightDp;
+            mMain.removeCallbacks(mRecreateForConfig);
+            mMain.postDelayed(mRecreateForConfig, 150L);
+        }
     }
 
     @Override
@@ -525,6 +617,7 @@ public class ExternalAppActivity extends Activity
         mAutoStartUntilMs = intent.getBooleanExtra(EXTRA_AUTO_START, false)
                 ? (SystemClock.uptimeMillis() + 15000L) : 0L;
         mOpenNavSettingsOnStart = intent.getBooleanExtra(EXTRA_OPEN_NAV_SETTINGS, false);
+        mNavSettingsFromLauncher = mOpenNavSettingsOnStart;
         if (mUri.startsWith("nmap://navigation")) {
             try {
                 Uri nu = Uri.parse(mUri);
@@ -545,9 +638,16 @@ public class ExternalAppActivity extends Activity
         return custom > 0 ? custom : HeadunitPrefs.getSystemDpi();
     }
 
+    /**
+     * Reserve bottom 48dp above the dock for every non-Naver external app when "앱 안 가림" is ON.
+     * Naver Map keeps bottomMargin=0 so the live map shows behind the floating split dock gaps.
+     */
+    private int displayAreaBottomMargin() {
+        return (mShowBuiltInDock && !HeadunitPrefs.NAVER_MAP_PKG.equals(mPkg)) ? dp(48) : 0;
+    }
+
     private View buildUi() {
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
+        FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(0xFF04060A);
 
         mDisplayArea = new FrameLayout(this);
@@ -588,6 +688,11 @@ public class ExternalAppActivity extends Activity
             public void onSurfaceTextureSizeChanged(SurfaceTexture st, int width, int height) {
                 mSurfW = width;
                 mSurfH = height;
+                if (mDisplayArea != null && mDisplayArea.getWidth() > 0 && mDisplayArea.getHeight() > 0) {
+                    mDisplayAreaW = mDisplayArea.getWidth();
+                    mDisplayAreaH = mDisplayArea.getHeight();
+                    mDisplayArea.setClipBounds(new Rect(0, 0, mDisplayAreaW, mDisplayAreaH));
+                }
                 if (mExtSurface != null && mExtSurface.isValid() && width >= 200 && height >= 150) {
                     LiveDisplayBridge.setExtSurface(mExtSurface, width, height, effectiveTargetDpi());
                 }
@@ -639,21 +744,29 @@ public class ExternalAppActivity extends Activity
         mDisplayArea.addView(mTextureView, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.TOP));
 
+        int dockInset = mShowBuiltInDock ? dp(48) : 0;
         mDrivingHud = buildDrivingHudOverlay();
         mDrivingHud.setVisibility(View.GONE);
-        mDisplayArea.addView(mDrivingHud, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        FrameLayout.LayoutParams dHudLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
+        dHudLp.bottomMargin = dockInset;
+        mDisplayArea.addView(mDrivingHud, dHudLp);
 
         mPreviewHud = buildPreviewHudOverlay();
         mPreviewHud.setVisibility(View.GONE);
-        mDisplayArea.addView(mPreviewHud, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        FrameLayout.LayoutParams pHudLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
+        pHudLp.bottomMargin = dockInset;
+        mDisplayArea.addView(mPreviewHud, pHudLp);
 
         mSearchOverlay = new CcncSearchOverlay(this, new CcncSearchOverlay.Host() {
             @Override
             public void onExecuteSearch(String query, double anchorLat, double anchorLng) {
                 String uri = "nmap://search?query=" + Uri.encode(query) + "&appname=" + getPackageName();
                 if (mExtSurface != null && mExtSurface.isValid()) {
+                    mLeftSafeForSearch = true;
+                    mReenterSafeAttempts = 0;
+                    mLastNavLaunchMs = SystemClock.uptimeMillis();
                     mDrivingHud.setVisibility(View.GONE);
                     mPreviewHud.setVisibility(View.GONE);
                     MapDisplayProvider.sHideExtOverlay = true;
@@ -675,6 +788,9 @@ public class ExternalAppActivity extends Activity
                         : ("nmap://search?query=" + Uri.encode(item.name) + "&appname=" + getPackageName());
                 mTempRevealOverlay = false;
                 mRevealSawLeave = false;
+                mLeftSafeForSearch = false;
+                mReenterSafeAttempts = 0;
+                mLastNavLaunchMs = SystemClock.uptimeMillis();
                 MapDisplayProvider.sHideExtOverlay = false;
                 if (mExtSurface != null && mExtSurface.isValid()) {
                     LiveDisplayBridge.openExtApp(ExternalAppActivity.this, mExtSurface,
@@ -702,6 +818,9 @@ public class ExternalAppActivity extends Activity
                         + "&dlng=" + String.format(Locale.US, "%.6f", mActiveDestLng)
                         + "&dname=" + Uri.encode(mActiveDestName)
                         + "&appname=" + getPackageName();
+                mLeftSafeForSearch = false;
+                mReenterSafeAttempts = 0;
+                mLastNavLaunchMs = SystemClock.uptimeMillis();
                 if (mExtSurface != null && mExtSurface.isValid()) {
                     LiveDisplayBridge.openExtApp(ExternalAppActivity.this, mExtSurface,
                             mSurfW, mSurfH, effectiveTargetDpi(), HeadunitPrefs.NAVER_MAP_PKG, "", uri, true);
@@ -726,6 +845,7 @@ public class ExternalAppActivity extends Activity
             @Override
             public void onOpenNativeSearch() {
                 if (mNavSettingsView != null) {
+                    mNavSettingsFromLauncher = false;
                     if (mDrivingHud != null) mDrivingHud.setVisibility(View.GONE);
                     if (mPreviewHud != null) mPreviewHud.setVisibility(View.GONE);
                     mNavSettingsView.open(0);
@@ -746,6 +866,14 @@ public class ExternalAppActivity extends Activity
                 if (mDockBar != null) {
                     mDockBar.setVisibility(mShowBuiltInDock ? View.VISIBLE : View.GONE);
                 }
+                if (HeadunitPrefs.NAVER_MAP_PKG.equals(mPkg)
+                        && HeadunitPrefs.isNaverSafeDriveEnabled(ExternalAppActivity.this)
+                        && !mTempRevealOverlay
+                        && (mLeftSafeForSearch || !NavBridgeService.isSafeDriveOrRouteActive())) {
+                    mReenterSafeAttempts = 0;
+                    reenterSafeDrivingNow("close_search");
+                    return;
+                }
                 applyBridgeUi(NavBridgeService.getLastState());
                 NavBridgeService.requestScan();
             }
@@ -760,7 +888,7 @@ public class ExternalAppActivity extends Activity
                 }
                 if (mSearchSaveDockBtn != null) {
                     mSearchSaveDockBtn.setText(isSelectedSaved ? "저장됨" : "위치 저장");
-                    mSearchSaveDockBtn.setBackground(makeFlatBox(isSelectedSaved ? 0xFF285866 : 0xFF47515D, dp(3)));
+                    mSearchSaveDockBtn.setBackground(makeFlatBox(isSelectedSaved ? 0xE8236D7E : 0xE836414C, dp(5)));
                 }
                 if (mSearchResultDockGroup != null) {
                     mSearchResultDockGroup.setAlpha(hasSelection ? 1f : 0.45f);
@@ -805,6 +933,11 @@ public class ExternalAppActivity extends Activity
         mNavSettingsView = new CcncNavSettingsView(this, new CcncNavSettingsView.Host() {
             @Override
             public void onClose() {
+                if (mNavSettingsFromLauncher) {
+                    mNavSettingsFromLauncher = false;
+                    returnToHeadunit("nav");
+                    return;
+                }
                 applyHudVisualPrefs();
                 NavBridgeService.requestScan();
             }
@@ -817,33 +950,38 @@ public class ExternalAppActivity extends Activity
 
             @Override
             public void onOpenSearch() {
+                mNavSettingsFromLauncher = false;
                 if (mSearchOverlay != null) mSearchOverlay.openSearchInput();
             }
 
             @Override
             public void onOpenRecent() {
+                mNavSettingsFromLauncher = false;
                 if (mSearchOverlay != null) mSearchOverlay.openRecentList();
             }
 
             @Override
             public void onOpenSaved() {
+                mNavSettingsFromLauncher = false;
                 if (mSearchOverlay != null) mSearchOverlay.openSavedList();
             }
 
             @Override
             public void onOpenNativeSettings() {
+                mNavSettingsFromLauncher = false;
                 revealOriginalTemporarily();
             }
 
             @Override
             public void onOpenLauncherMapSettings() {
-                Intent i = new Intent(ExternalAppActivity.this, MainActivity.class);
-                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
-                startActivity(i);
+                mNavSettingsFromLauncher = false;
+                returnToHeadunit("nav");
             }
         });
-        mDisplayArea.addView(mNavSettingsView, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        FrameLayout.LayoutParams nsLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
+        nsLp.bottomMargin = mShowBuiltInDock ? dp(48) : 0;
+        mDisplayArea.addView(mNavSettingsView, nsLp);
 
         mRestoreHudChip = new TextView(this);
         mRestoreHudChip.setText("HUD 복귀");
@@ -857,7 +995,14 @@ public class ExternalAppActivity extends Activity
             TouchBeep.play(this);
             mTempRevealOverlay = false;
             mRevealSawLeave = false;
-            NavBridgeService.requestScan();
+            if (HeadunitPrefs.NAVER_MAP_PKG.equals(mPkg)
+                    && HeadunitPrefs.isNaverSafeDriveEnabled(this)
+                    && !NavBridgeService.isSafeDriveOrRouteActive()) {
+                mReenterSafeAttempts = 0;
+                reenterSafeDrivingNow("restore_hud");
+            } else {
+                NavBridgeService.requestScan();
+            }
         });
         FrameLayout.LayoutParams rhLp = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -886,23 +1031,26 @@ public class ExternalAppActivity extends Activity
         mDisplayArea.addView(mLoadingOverlay, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        root.addView(mDisplayArea, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        FrameLayout.LayoutParams daLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
+        daLp.bottomMargin = displayAreaBottomMargin();
+        root.addView(mDisplayArea, daLp);
 
         mDockBar = buildBottomDock();
         mDockBar.setVisibility(mShowBuiltInDock ? View.VISIBLE : View.GONE);
-        root.addView(mDockBar, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(48)));
+        root.addView(mDockBar, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(48), Gravity.BOTTOM));
 
         return root;
     }
 
     private View buildBottomDock() {
         FrameLayout wrapper = new FrameLayout(this);
-        wrapper.setBackgroundColor(0xFF15212D);
+        wrapper.setBackgroundColor(0xFF1A252F);
 
         View topLine = new View(this);
         topLine.setBackgroundColor(0x18FFFFFF);
+        mDockTopLine = topLine;
         wrapper.addView(topLine, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 1, Gravity.TOP));
 
@@ -910,28 +1058,29 @@ public class ExternalAppActivity extends Activity
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
 
-        // Left: ccNC navigation (< | Home | Menu)
+        // Left: ccNC navigation (< | Home | Menu — wide 98dp = ~306dp matching official ccNC 314dp)
         LinearLayout nav = new LinearLayout(this);
         nav.setOrientation(LinearLayout.HORIZONTAL);
         nav.setGravity(Gravity.CENTER_VERTICAL);
-        nav.setPadding(dp(4), 0, 0, 0);
+        nav.setPadding(dp(6), 0, dp(6), 0);
+        mDockLeftGroup = nav;
 
-        mNavBackBtn = makeBareBtn(R.drawable.ic_ccnc_back, 25, 12);
+        mNavBackBtn = makeBareBtn(R.drawable.ic_ccnc_back, 35, 11);
         mNavBackBtn.setOnClickListener(v -> {
             TouchBeep.play(this);
-            LiveDisplayBridge.injectBack();
+            handleNavBackAction();
         });
-        nav.addView(mNavBackBtn, new LinearLayout.LayoutParams(dp(76), ViewGroup.LayoutParams.MATCH_PARENT));
+        nav.addView(mNavBackBtn, new LinearLayout.LayoutParams(dp(98), ViewGroup.LayoutParams.MATCH_PARENT));
 
-        mNavHomeBtn = makeBareBtn(R.drawable.ic_ccnc_home, 25, 12);
+        mNavHomeBtn = makeBareBtn(R.drawable.ic_ccnc_home, 35, 11);
         mNavHomeBtn.setOnClickListener(v -> {
             TouchBeep.play(this);
             returnToHeadunit(null);
         });
-        nav.addView(mNavHomeBtn, new LinearLayout.LayoutParams(dp(76), ViewGroup.LayoutParams.MATCH_PARENT));
+        nav.addView(mNavHomeBtn, new LinearLayout.LayoutParams(dp(98), ViewGroup.LayoutParams.MATCH_PARENT));
 
-        mNavMenuBtn = makeBareBtn(R.drawable.ic_ccnc_menu, 25, 12);
-        mNavMenuBtn.setOnClickListener(v -> {
+        mNavMenuBtn = makeBareBtn(R.drawable.ic_ccnc_menu, 35, 11);
+        NavBridgeService.attachMenuLongPress(mNavMenuBtn, () -> {
             TouchBeep.play(this);
             if (mNavBridgeActive) {
                 if (isHudCapable() && !mDrawerOpen) {
@@ -942,7 +1091,7 @@ public class ExternalAppActivity extends Activity
                 returnToHeadunit("devices");
             }
         });
-        nav.addView(mNavMenuBtn, new LinearLayout.LayoutParams(dp(76), ViewGroup.LayoutParams.MATCH_PARENT));
+        nav.addView(mNavMenuBtn, new LinearLayout.LayoutParams(dp(98), ViewGroup.LayoutParams.MATCH_PARENT));
         row.addView(nav, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
@@ -971,13 +1120,13 @@ public class ExternalAppActivity extends Activity
 
         LinearLayout addrChip = new LinearLayout(this);
         addrChip.setOrientation(LinearLayout.HORIZONTAL);
-        addrChip.setGravity(Gravity.CENTER);
-        addrChip.setBackground(makeFlatBox(0xFF2B3540, dp(999)));
-        addrChip.setPadding(dp(16), 0, dp(16), 0);
+        addrChip.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+        addrChip.setBackground(makeFlatBox(0xFF28323C, dp(999)));
+        addrChip.setPadding(dp(18), 0, dp(18), 0);
 
         ImageView arrowIv = new ImageView(this);
         arrowIv.setImageResource(R.drawable.ic_ccnc_arrow);
-        arrowIv.setColorFilter(getColor(R.color.accent));
+        arrowIv.setColorFilter(0xFFDCE4EC);
         addrChip.addView(arrowIv, new LinearLayout.LayoutParams(dp(13), dp(13)));
 
         mBridgeAddrView = new TextView(this);
@@ -1118,7 +1267,7 @@ public class ExternalAppActivity extends Activity
         LinearLayout startBtn = new LinearLayout(this);
         startBtn.setOrientation(LinearLayout.HORIZONTAL);
         startBtn.setGravity(Gravity.CENTER);
-        startBtn.setBackground(makeFlatBox(0xFF197282, dp(3)));
+        startBtn.setBackground(makeFlatBox(0xEB177E96, dp(5)));
         startBtn.setOnClickListener(v -> {
             TouchBeep.play(this);
             mSelectedRouteIdx = 0;
@@ -1145,68 +1294,78 @@ public class ExternalAppActivity extends Activity
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         stLp.leftMargin = dp(6);
         startBtn.addView(sTxt, stLp);
-        mPreviewDockGroup.addView(startBtn, new LinearLayout.LayoutParams(0, dp(40), 1.1f));
+        mPreviewDockGroup.addView(startBtn, new LinearLayout.LayoutParams(0, dp(42), 1.1f));
 
-        TextView optBtn = makeDockActionBtn("경로 탐색 옵션", 0xFF47515D, 0xFFF0F4F8);
+        TextView optBtn = makeDockActionBtn("경로 탐색 옵션", 0xE836414C, 0xFFF0F4F8);
+        optBtn.setBackground(makeFlatBox(0xE836414C, dp(5)));
         optBtn.setOnClickListener(v -> {
             TouchBeep.play(this);
             revealOriginalTemporarily();
         });
-        LinearLayout.LayoutParams opLp = new LinearLayout.LayoutParams(0, dp(40), 1.1f);
-        opLp.leftMargin = dp(6);
+        LinearLayout.LayoutParams opLp = new LinearLayout.LayoutParams(0, dp(42), 1.1f);
+        opLp.leftMargin = dp(8);
         mPreviewDockGroup.addView(optBtn, opLp);
 
-        TextView editBtn = makeDockActionBtn("원본 보기", 0xFF47515D, 0xFFF0F4F8);
+        TextView editBtn = makeDockActionBtn("원본 보기", 0xE836414C, 0xFFF0F4F8);
+        editBtn.setBackground(makeFlatBox(0xE836414C, dp(5)));
         editBtn.setOnClickListener(v -> {
             TouchBeep.play(this);
             revealOriginalTemporarily();
         });
-        LinearLayout.LayoutParams edLp = new LinearLayout.LayoutParams(0, dp(40), 0.96f);
-        edLp.leftMargin = dp(6);
+        LinearLayout.LayoutParams edLp = new LinearLayout.LayoutParams(0, dp(42), 0.96f);
+        edLp.leftMargin = dp(8);
         mPreviewDockGroup.addView(editBtn, edLp);
 
         mBridgeCenterBar.addView(mPreviewDockGroup, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        // --- Mode D: Search Results Dock ([ 목적지 설정 ] [ 경유지 추가 ] [ 위치 저장 ] [ 선택지 주변 검색 ]) ---
+        // --- Mode D: Floating Split Search Results Dock (1:1 ccNC gaps revealing live map) ---
+        // [ 목적지 설정 ]   [ 경유지 추가 ]   [ 위치 저장 ]   [ 선택지 주변 검색 ]
         mSearchResultDockGroup = new LinearLayout(this);
         mSearchResultDockGroup.setOrientation(LinearLayout.HORIZONTAL);
         mSearchResultDockGroup.setGravity(Gravity.CENTER_VERTICAL);
         mSearchResultDockGroup.setVisibility(View.GONE);
 
-        TextView srDestBtn = makeDockActionBtn("목적지 설정", 0xFF197282, Color.WHITE);
+        TextView srDestBtn = makeDockActionBtn("목적지 설정", 0xEB1A849D, Color.WHITE);
+        srDestBtn.setBackground(makeFlatBox(0xEB1A849D, dp(5)));
+        srDestBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
         srDestBtn.setOnClickListener(v -> {
             TouchBeep.play(this);
             if (mSearchOverlay != null) mSearchOverlay.triggerDockSetDestination();
         });
-        mSearchResultDockGroup.addView(srDestBtn, new LinearLayout.LayoutParams(0, dp(40), 1.05f));
+        mSearchResultDockGroup.addView(srDestBtn, new LinearLayout.LayoutParams(0, dp(42), 1.05f));
 
-        TextView srWpBtn = makeDockActionBtn("경유지 추가", 0xFF47515D, 0xFFF0F4F8);
+        TextView srWpBtn = makeDockActionBtn("경유지 추가", 0xE83F4D5A, 0xFFF2F6FA);
+        srWpBtn.setBackground(makeFlatBox(0xE83F4D5A, dp(5)));
+        srWpBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
         srWpBtn.setOnClickListener(v -> {
             TouchBeep.play(this);
             if (mSearchOverlay != null) mSearchOverlay.triggerDockAddWaypoint();
         });
-        LinearLayout.LayoutParams wpLp = new LinearLayout.LayoutParams(0, dp(40), 1.05f);
-        wpLp.leftMargin = dp(5);
+        LinearLayout.LayoutParams wpLp = new LinearLayout.LayoutParams(0, dp(42), 1.05f);
+        wpLp.leftMargin = dp(8);
         mSearchResultDockGroup.addView(srWpBtn, wpLp);
 
-        mSearchSaveDockBtn = makeDockActionBtn("위치 저장", 0xFF47515D, 0xFFF0F4F8);
+        mSearchSaveDockBtn = makeDockActionBtn("위치 저장", 0xE83F4D5A, 0xFFF2F6FA);
+        mSearchSaveDockBtn.setBackground(makeFlatBox(0xE83F4D5A, dp(5)));
+        mSearchSaveDockBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
         mSearchSaveDockBtn.setOnClickListener(v -> {
             TouchBeep.play(this);
             if (mSearchOverlay != null) mSearchOverlay.triggerDockToggleSave();
         });
-        LinearLayout.LayoutParams svLp = new LinearLayout.LayoutParams(0, dp(40), 0.95f);
-        svLp.leftMargin = dp(5);
+        LinearLayout.LayoutParams svLp = new LinearLayout.LayoutParams(0, dp(42), 0.95f);
+        svLp.leftMargin = dp(8);
         mSearchResultDockGroup.addView(mSearchSaveDockBtn, svLp);
 
-        TextView srAroundBtn = makeDockActionBtn("선택지 주변 검색", 0xFF47515D, 0xFFF0F4F8);
-        srAroundBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        TextView srAroundBtn = makeDockActionBtn("선택지 주변 검색", 0xE83F4D5A, 0xFFF2F6FA);
+        srAroundBtn.setBackground(makeFlatBox(0xE83F4D5A, dp(5)));
+        srAroundBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
         srAroundBtn.setOnClickListener(v -> {
             TouchBeep.play(this);
             if (mSearchOverlay != null) mSearchOverlay.triggerDockSearchAround();
         });
-        LinearLayout.LayoutParams arLp = new LinearLayout.LayoutParams(0, dp(40), 1.2f);
-        arLp.leftMargin = dp(5);
+        LinearLayout.LayoutParams arLp = new LinearLayout.LayoutParams(0, dp(42), 1.2f);
+        arLp.leftMargin = dp(8);
         mSearchResultDockGroup.addView(srAroundBtn, arLp);
 
         mBridgeCenterBar.addView(mSearchResultDockGroup, new LinearLayout.LayoutParams(
@@ -1223,8 +1382,9 @@ public class ExternalAppActivity extends Activity
         LinearLayout mini = new LinearLayout(this);
         mini.setOrientation(LinearLayout.HORIZONTAL);
         mini.setGravity(Gravity.CENTER_VERTICAL);
-        mini.setBackgroundColor(0xFF19262F);
+        mini.setBackgroundColor(Color.TRANSPARENT);
         mini.setPadding(0, 0, dp(4), 0);
+        mDockMiniGroup = mini;
         mini.setOnClickListener(v -> {
             TouchBeep.play(this);
             returnToHeadunit("media");
@@ -1232,14 +1392,23 @@ public class ExternalAppActivity extends Activity
 
         mArtView = new ImageView(this);
         mArtView.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        mArtView.setClipToOutline(true);
+        mArtView.setOutlineProvider(new android.view.ViewOutlineProvider() {
+            @Override
+            public void getOutline(View view, android.graphics.Outline outline) {
+                outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), dp(4));
+            }
+        });
         if (mCurArt != null) mArtView.setImageBitmap(mCurArt);
         else mArtView.setImageResource(R.drawable.ic_launcher);
-        mini.addView(mArtView, new LinearLayout.LayoutParams(dp(48), dp(48)));
+        LinearLayout.LayoutParams avLp = new LinearLayout.LayoutParams(dp(36), dp(36));
+        avLp.leftMargin = dp(6);
+        mini.addView(mArtView, avLp);
 
         LinearLayout mTexts = new LinearLayout(this);
         mTexts.setOrientation(LinearLayout.VERTICAL);
-        LinearLayout.LayoutParams mtxLp = new LinearLayout.LayoutParams(dp(132), ViewGroup.LayoutParams.WRAP_CONTENT);
-        mtxLp.leftMargin = dp(8);
+        LinearLayout.LayoutParams mtxLp = new LinearLayout.LayoutParams(dp(156), ViewGroup.LayoutParams.WRAP_CONTENT);
+        mtxLp.leftMargin = dp(9);
 
         mTitleView = new TextView(this);
         mTitleView.setText(mCurTitle);
@@ -1308,11 +1477,11 @@ public class ExternalAppActivity extends Activity
         rail.setOrientation(LinearLayout.VERTICAL);
         rail.setClickable(false);
 
-        final int railW = dp(60);
-        final int tileGap = dp(4);
-        final int tileFill = 0xB820262E;
+        final int railW = dp(56);
+        final int tileGap = dp(5);
+        final int tileFill = 0xCC1E252D;
         final int tileStroke = 0; // no border in ccNC reference
-        final int tileRadius = dp(4);
+        final int tileRadius = dp(5);
 
         // Tile 1: Search
         FrameLayout searchTile = makeHudTile(tileFill, tileRadius);
@@ -1343,6 +1512,7 @@ public class ExternalAppActivity extends Activity
         searchTile.setOnLongClickListener(v -> {
             TouchBeep.play(this);
             if (mNavSettingsView != null) {
+                mNavSettingsFromLauncher = false;
                 if (mDrivingHud != null) mDrivingHud.setVisibility(View.GONE);
                 if (mPreviewHud != null) mPreviewHud.setVisibility(View.GONE);
                 mNavSettingsView.open(0);
@@ -1451,8 +1621,8 @@ public class ExternalAppActivity extends Activity
         FrameLayout.LayoutParams railLp = new FrameLayout.LayoutParams(
                 railW, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.START);
         railLp.leftMargin = dp(8);
-        railLp.topMargin = dp(8);
-        railLp.bottomMargin = dp(8);
+        railLp.topMargin = dp(10);
+        railLp.bottomMargin = dp(12);
         hud.addView(rail, railLp);
 
         // --- Beside top-left rail: Speed (aligned over red circle) + unified ccNC Safety/Section-Speed badge ---
@@ -1483,8 +1653,8 @@ public class ExternalAppActivity extends Activity
         FrameLayout.LayoutParams spLp = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
                 Gravity.TOP | Gravity.START);
-        spLp.leftMargin = dp(78);
-        spLp.topMargin = dp(7);
+        spLp.leftMargin = dp(74);
+        spLp.topMargin = dp(10);
         hud.addView(speedStack, spLp);
 
         // --- Top-right: borderless floating Clock (right-aligned) ---
@@ -1509,7 +1679,7 @@ public class ExternalAppActivity extends Activity
         mHudTurn2Card.setGravity(Gravity.CENTER_VERTICAL);
         mHudTurn2Card.setMinimumWidth(dp(122));
         mHudTurn2Card.setPadding(dp(14), dp(6), dp(14), dp(6));
-        mHudTurn2Card.setBackground(makeCornerBox(0xEA343A48, dp(8), 0, 0, 0));
+        mHudTurn2Card.setBackground(makeCornerBox(0xEA354252, dp(8), 0, 0, 0));
         mHudTurn2Card.setVisibility(View.GONE);
 
         mHudTurn2Arrow = new TurnArrowView(this, 0xFFF0F4F8);
@@ -1547,10 +1717,10 @@ public class ExternalAppActivity extends Activity
         mHudTurn1Card.setGravity(Gravity.CENTER_VERTICAL);
         mHudTurn1Card.setMinimumWidth(dp(186));
         mHudTurn1Card.setPadding(dp(16), dp(11), dp(16), dp(11));
-        mHudTurn1Card.setBackground(makeCornerBox(0xF2353B4B, dp(8), 0, 0, dp(10)));
+        mHudTurn1Card.setBackground(makeCornerBox(0xF21A2736, dp(8), 0, 0, dp(10)));
         mHudTurn1Card.setVisibility(View.GONE);
 
-        mHudTurn1Arrow = new TurnArrowView(this, 0xFF1CAF9C);
+        mHudTurn1Arrow = new TurnArrowView(this, 0xFF32AFDC);
         mHudTurn1Card.addView(mHudTurn1Arrow, new LinearLayout.LayoutParams(dp(40), dp(40)));
 
         LinearLayout tTexts = new LinearLayout(this);
@@ -1611,7 +1781,7 @@ public class ExternalAppActivity extends Activity
         mHudLaneCard.setOrientation(LinearLayout.HORIZONTAL);
         mHudLaneCard.setGravity(Gravity.CENTER_VERTICAL);
         mHudLaneCard.setPadding(dp(8), dp(6), dp(12), dp(6));
-        mHudLaneCard.setBackground(makeCornerBox(0xE6262E38, dp(6), dp(6), 0, 0));
+        mHudLaneCard.setBackground(makeCornerBox(0xEA242C36, dp(6), dp(6), 0, 0));
         mHudLaneCard.setVisibility(View.GONE);
 
         mHudLaneArrowsView = new LaneArrowsView(this);
@@ -1767,6 +1937,7 @@ public class ExternalAppActivity extends Activity
         if (mPreviewClockTime != null) mPreviewClockTime.setText(t);
         if (mPreviewClockAmPm != null) mPreviewClockAmPm.setText(ap);
         if (mNavSettingsView != null && mNavSettingsView.isShowing()) mNavSettingsView.updateClock();
+        if (mSearchOverlay != null && mSearchOverlay.isShowing()) mSearchOverlay.updateClock();
     }
 
     private void startCompassUpdates() {
@@ -2773,19 +2944,20 @@ public class ExternalAppActivity extends Activity
         boolean baseShow = st != null && st.active && mShowBuiltInDock
                 && HeadunitPrefs.isNmapBarBridgeEnabled(this)
                 && HeadunitPrefs.NAVER_MAP_PKG.equals(mPkg);
+        boolean nearbyDock = mSearchOverlay != null && mSearchOverlay.getMode() == CcncSearchOverlay.MODE_NEARBY;
         boolean previewDock = baseShow && st.isRoutePreview && isHudCapable() && !mTempRevealOverlay;
         boolean searchDock = mSearchDockActive && mSearchOverlay != null && mSearchOverlay.getMode() == CcncSearchOverlay.MODE_RESULTS;
-        boolean show = searchDock || (baseShow && (!st.isRoutePreview || previewDock));
+        boolean show = !nearbyDock && (searchDock || (baseShow && (!st.isRoutePreview || previewDock)));
         mNavBridgeActive = show;
         mDrawerOpen = show && st != null && st.drawerOpen;
 
         mBridgeCenterBar.setVisibility(show ? View.VISIBLE : View.GONE);
         mIdleSpacer.setVisibility(show ? View.GONE : View.VISIBLE);
 
-        // Give center unified nav bar balanced room (reduces left/right dock offset)
-        int navW = dp(show ? 68 : 76);
-        int padH = dp(show ? 22 : 25);
-        int padV = dp(12);
+        // Keep left 3-button dock wide (98dp x 3 = ~306dp matching official ccNC 314dp pill)
+        int navW = dp(98);
+        int padH = dp(35);
+        int padV = dp(11);
         for (ImageButton b : new ImageButton[]{mNavBackBtn, mNavHomeBtn, mNavMenuBtn}) {
             if (b == null) continue;
             if (b.getLayoutParams().width != navW) {
@@ -2796,14 +2968,18 @@ public class ExternalAppActivity extends Activity
         }
         if (mTitleView != null && mTitleView.getParent() instanceof View) {
             View texts = (View) mTitleView.getParent();
-            int tw = dp(show ? 98 : 132);
+            int tw = dp(show ? 92 : 128);
             if (texts.getLayoutParams().width != tw) {
                 texts.getLayoutParams().width = tw;
                 texts.requestLayout();
             }
         }
 
-        if (!show) return;
+        if (!show) {
+            applyDockVisualStyle(nearbyDock, nearbyDock);
+            return;
+        }
+        applyDockVisualStyle(searchDock || previewDock, false);
 
         if (searchDock) {
             mSafeDriveGroup.setVisibility(View.GONE);
@@ -2860,9 +3036,43 @@ public class ExternalAppActivity extends Activity
         }
     }
 
+    private boolean mDockDarkSplit = false;
+    private void applyDockVisualStyle(boolean floating, boolean darkSplit) {
+        if (mDockBar == null || (mDockFloating == floating && mDockDarkSplit == darkSplit)) return;
+        mDockFloating = floating;
+        mDockDarkSplit = darkSplit;
+        if (floating) {
+            mDockBar.setBackgroundColor(darkSplit ? 0xFF000000 : Color.TRANSPARENT);
+            if (mDockTopLine != null) mDockTopLine.setVisibility(View.GONE);
+            if (mDockLeftGroup != null) {
+                GradientDrawable lp = new GradientDrawable();
+                lp.setColor(darkSplit ? 0xFF0F171E : 0xEB3A4754);
+                lp.setCornerRadii(new float[]{0, 0, dp(10), dp(10), 0, 0, 0, 0});
+                mDockLeftGroup.setBackground(lp);
+            }
+            if (mDockMiniGroup != null) {
+                GradientDrawable rp = new GradientDrawable();
+                rp.setColor(darkSplit ? 0xFF0F171E : 0xEB222E3A);
+                rp.setCornerRadii(new float[]{dp(10), dp(10), 0, 0, 0, 0, 0, 0});
+                mDockMiniGroup.setBackground(rp);
+            }
+            if (mBridgeCenterBar != null) mBridgeCenterBar.setPadding(dp(10), 0, dp(10), dp(2));
+        } else {
+            mDockBar.setBackgroundColor(0xFF1A252F);
+            if (mDockTopLine != null) mDockTopLine.setVisibility(View.VISIBLE);
+            if (mDockLeftGroup != null) mDockLeftGroup.setBackground(null);
+            if (mDockMiniGroup != null) mDockMiniGroup.setBackgroundColor(Color.TRANSPARENT);
+            if (mBridgeCenterBar != null) mBridgeCenterBar.setPadding(dp(8), 0, dp(8), 0);
+        }
+    }
+
     private void applyTextureCrop(int targetCropPx, boolean force) {
         if (mTextureView == null || mDisplayAreaH < 150) return;
-        int clamped = Math.max(0, targetCropPx);
+        int baseCrop = Math.max(0, targetCropPx);
+        // For Naver Map, the built-in dock overlays the bottom 48dp so only crop beyond 48dp.
+        // For all other apps, mDisplayArea already reserves bottomMargin=48dp when the dock is ON.
+        int clamped = (mShowBuiltInDock && HeadunitPrefs.NAVER_MAP_PKG.equals(mPkg))
+                ? Math.max(0, baseCrop - dp(48)) : baseCrop;
         long now = SystemClock.uptimeMillis();
         if (!force) {
             if (Math.abs(clamped - mCurrentCropPx) <= 8) return;
@@ -2911,6 +3121,9 @@ public class ExternalAppActivity extends Activity
     private void openTargetOnExt() {
         if (mPkg == null || mPkg.isEmpty() || mExtSurface == null || !mExtSurface.isValid()) return;
         mAppDispatched = true;
+        mLeftSafeForSearch = false;
+        mReenterSafeAttempts = 0;
+        mLastNavLaunchMs = SystemClock.uptimeMillis();
         int dpi = effectiveTargetDpi();
         LiveDisplayBridge.openExtApp(this, mExtSurface, mSurfW, mSurfH, dpi, mPkg, mActivity, mUri, mForceUri);
         mMain.removeCallbacks(mHideLoadingFallback);
@@ -3034,33 +3247,55 @@ public class ExternalAppActivity extends Activity
             return;
         }
 
-        // Track route-guidance lifecycle so canceling guidance returns cleanly to Safety-Driving Mode.
+        // Keep Safe-Driving Mode as the primary screen whenever Naver Map leaves it unintentionally
+        // (after search, route cancel, unexpected Back, or cold drop to the Explore/Discovery screen).
         if (st != null && st.active && st.isRouteGuidance) {
             mWasRouteGuidance = true;
+            mLeftSafeForSearch = false;
             mReenterSafeAttempts = 0;
             mMain.removeCallbacks(mReenterSafeRunnable);
             mReenterSafeScheduled = false;
         } else if (st != null && st.active && !st.isRouteGuidance && !st.isRoutePreview) {
             mWasRouteGuidance = false;
+            mLeftSafeForSearch = false;
             mLastCancelMs = 0L;
             mReenterSafeAttempts = 0;
             mMain.removeCallbacks(mReenterSafeRunnable);
             mReenterSafeScheduled = false;
         } else if (st != null && st.isRoutePreview) {
+            mLeftSafeForSearch = false;
+            mReenterSafeAttempts = 0;
             mMain.removeCallbacks(mReenterSafeRunnable);
             mReenterSafeScheduled = false;
         } else if ((st == null || (!st.active && !st.isRoutePreview && !st.drawerOpen))
                 && !mTempRevealOverlay
                 && HeadunitPrefs.NAVER_MAP_PKG.equals(mPkg)
-                && HeadunitPrefs.isNaverSafeDriveEnabled(this)
-                && (mWasRouteGuidance || (mLastCancelMs > 0L && SystemClock.uptimeMillis() - mLastCancelMs < 10000L))) {
-            if (!mReenterSafeScheduled && mReenterSafeAttempts < 3) {
+                && HeadunitPrefs.isNaverSafeDriveEnabled(this)) {
+            boolean recentCancel = mWasRouteGuidance
+                    || (mLastCancelMs > 0L && SystemClock.uptimeMillis() - mLastCancelMs < 10000L);
+            boolean pastLaunchGrace = (SystemClock.uptimeMillis() - mLastNavLaunchMs) > 2500L;
+            if ((recentCancel || pastLaunchGrace) && !mReenterSafeScheduled && mReenterSafeAttempts < 3) {
                 mReenterSafeScheduled = true;
-                mMain.postDelayed(mReenterSafeRunnable, mReenterSafeAttempts == 0 ? 350L : 1500L);
+                long delay = recentCancel ? (mReenterSafeAttempts == 0 ? 350L : 1500L)
+                        : (mReenterSafeAttempts == 0 ? 600L : 1800L);
+                mMain.postDelayed(mReenterSafeRunnable, delay);
             }
         }
 
         boolean useFullHud = hudCapable && active && !st.drawerOpen && !mTempRevealOverlay;
+        String hudReason = useFullHud ? "ok"
+                : (!hudCapable ? ("notHudCapable(full=" + HeadunitPrefs.isFullCcncHudEnabled(this)
+                        + ",xp=" + HeadunitPrefs.isXposedHookActive(this)
+                        + ",br=" + HeadunitPrefs.isNmapBarBridgeEnabled(this)
+                        + ",dock=" + mShowBuiltInDock + ")")
+                : (!active ? ("inactive(st=" + (st != null ? ("a=" + st.active + ",m=" + mPkg) : "null") + ")")
+                : (st.drawerOpen ? "drawerOpen" : "tempReveal")));
+        if (useFullHud != mLastHudLogOn || !hudReason.equals(mLastHudLogReason)) {
+            mLastHudLogOn = useFullHud;
+            mLastHudLogReason = hudReason;
+            android.util.Log.i("BtHeadunitExt", "HUD -> " + useFullHud + " (" + hudReason
+                    + ", surf=" + mSurfW + "x" + mSurfH + ")");
+        }
         MapDisplayProvider.sHideExtOverlay = useFullHud;
 
         applyBridgeUi(st);
@@ -3094,7 +3329,8 @@ public class ExternalAppActivity extends Activity
         if (mDrivingHud != null) mDrivingHud.setVisibility(View.GONE);
         if (mPreviewHud != null) mPreviewHud.setVisibility(View.GONE);
         if (mRestoreHudChip != null) {
-            mRestoreHudChip.setVisibility(hudCapable && active && !st.drawerOpen && mTempRevealOverlay
+            mRestoreHudChip.setVisibility(hudCapable && HeadunitPrefs.NAVER_MAP_PKG.equals(mPkg)
+                    && (st == null || !st.drawerOpen) && mTempRevealOverlay
                     ? View.VISIBLE : View.GONE);
         }
 
@@ -3127,6 +3363,27 @@ public class ExternalAppActivity extends Activity
     @Override
     public void onExtError(String msg) {
         fallbackLaunchOnDisplay0(msg != null ? msg : "오류");
+    }
+
+    @Override
+    public void onExtAppEmpty(int displayId) {
+        if (isFinishing() || isDestroyed()) return;
+        if (mTempRevealOverlay) return;
+        if (mNavSettingsView != null && mNavSettingsView.isShowing()) return;
+        if (mSearchOverlay != null && mSearchOverlay.isShowing()) return;
+        int curExt = LiveDisplayBridge.getExtDisplayId();
+        if (curExt > 0 && displayId > 0 && displayId != curExt) return;
+        if (isTaskRoot()) {
+            returnToHeadunit(null);
+            return;
+        }
+        MapDisplayProvider.sHideExtOverlay = false;
+        boolean moveNavBack = HeadunitPrefs.isHomeLiveNaverEnabled(this)
+                && HeadunitPrefs.isNaverSafeDriveEnabled(this)
+                && HeadunitPrefs.NAVER_MAP_PKG.equals(HeadunitPrefs.resolveBestMapPkg(this));
+        boolean forceSafe = moveNavBack && !NavBridgeService.isSafeDriveOrRouteActive();
+        LiveDisplayBridge.closeExt(moveNavBack, forceSafe);
+        finish();
     }
 
     // MediaBridge.Listener

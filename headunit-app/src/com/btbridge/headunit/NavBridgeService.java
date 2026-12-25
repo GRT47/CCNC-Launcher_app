@@ -1,12 +1,17 @@
 package com.btbridge.headunit;
 
 import android.accessibilityservice.AccessibilityService;
+import android.content.Context;
 import android.graphics.Rect;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.Looper;
 import android.util.Log;
 import android.util.SparseArray;
+import android.view.HapticFeedbackConstants;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.ViewConfiguration;
 import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.accessibility.AccessibilityWindowInfo;
@@ -184,6 +189,87 @@ public class NavBridgeService extends AccessibilityService {
 
     public static boolean isConnected() {
         return sInstance != null;
+    }
+
+    /** Opens Android Recents via AccessibilityService, with root keyevent fallback. */
+    public static boolean openRecents(Context ctx) {
+        NavBridgeService inst = sInstance;
+        if (inst != null) {
+            try {
+                if (inst.performGlobalAction(AccessibilityService.GLOBAL_ACTION_RECENTS)) {
+                    return true;
+                }
+            } catch (Throwable t) {
+                Log.w(TAG, "GLOBAL_ACTION_RECENTS failed: " + t.getMessage());
+            }
+        }
+        new Thread(() -> {
+            try {
+                new ProcessBuilder("su", "-c", "input keyevent 187")
+                        .redirectErrorStream(true).start().waitFor();
+            } catch (Throwable t) {
+                Log.w(TAG, "Recents fallback failed: " + t.getMessage());
+            }
+        }, "OpenRecents").start();
+        return false;
+    }
+
+    /**
+     * Attaches a 1.5s long-press handler to the dock menu (≡) button to open Recent Apps,
+     * while preserving the exact short-tap action when released before 1.5s.
+     */
+    public static void attachMenuLongPress(final View view, final Runnable onShortClick) {
+        if (view == null) return;
+        final long holdMs = 1500L;
+        final Handler h = new Handler(Looper.getMainLooper());
+        final int slop = ViewConfiguration.get(view.getContext()).getScaledTouchSlop();
+        final boolean[] triggered = {false};
+        final boolean[] cancelled = {false};
+        final Runnable fire = () -> {
+            if (cancelled[0]) return;
+            triggered[0] = true;
+            view.setPressed(false);
+            view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+            TouchBeep.play(view.getContext());
+            openRecents(view.getContext());
+        };
+        view.setOnTouchListener((v, ev) -> {
+            switch (ev.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    triggered[0] = false;
+                    cancelled[0] = false;
+                    v.setPressed(true);
+                    h.removeCallbacks(fire);
+                    h.postDelayed(fire, holdMs);
+                    return true;
+                case MotionEvent.ACTION_MOVE: {
+                    float x = ev.getX();
+                    float y = ev.getY();
+                    if (!cancelled[0] && !triggered[0]
+                            && (x < -slop || y < -slop
+                            || x > v.getWidth() + slop || y > v.getHeight() + slop)) {
+                        cancelled[0] = true;
+                        h.removeCallbacks(fire);
+                        v.setPressed(false);
+                    }
+                    return true;
+                }
+                case MotionEvent.ACTION_UP:
+                    h.removeCallbacks(fire);
+                    v.setPressed(false);
+                    if (!triggered[0] && !cancelled[0] && onShortClick != null) {
+                        onShortClick.run();
+                    }
+                    return true;
+                case MotionEvent.ACTION_CANCEL:
+                    cancelled[0] = true;
+                    h.removeCallbacks(fire);
+                    v.setPressed(false);
+                    return true;
+                default:
+                    return false;
+            }
+        });
     }
 
     public static Rect getBlockedEndBounds() {

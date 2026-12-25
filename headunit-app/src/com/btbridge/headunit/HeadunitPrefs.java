@@ -63,7 +63,7 @@ public final class HeadunitPrefs {
     public static final String KEY_NMAP_BAR_BRIDGE = "ccnc_nmap_bar_bridge";
     public static final String KEY_PKG_DPI_PREFIX = "ccnc_pkg_dpi_";
     public static final String NAVER_MAP_PKG = "com.nhn.android.nmap";
-    public static final int DPI_MIN = 240;
+    public static final int DPI_MIN = 120;
     public static final int DPI_MAX = 640;
 
     private static final List<String> PREFERRED_MAPS = Arrays.asList(

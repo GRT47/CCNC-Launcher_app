@@ -122,19 +122,23 @@ public final class CcncSearchIcons {
                     break;
                 }
                 case POI_REPAIR: {
-                    // Car silhouette + wrench line beneath
+                    // Front car silhouette + horizontal wrench underneath (matching D-map_search_category.png)
                     Path car = new Path();
-                    car.moveTo(cx - s * 0.32f, cy + s * 0.08f);
-                    car.lineTo(cx - s * 0.26f, cy - s * 0.12f);
-                    car.lineTo(cx - s * 0.14f, cy - s * 0.28f);
-                    car.lineTo(cx + s * 0.14f, cy - s * 0.28f);
-                    car.lineTo(cx + s * 0.26f, cy - s * 0.12f);
-                    car.lineTo(cx + s * 0.32f, cy + s * 0.08f);
+                    car.moveTo(cx - s * 0.30f, cy + s * 0.14f);
+                    car.lineTo(cx - s * 0.25f, cy - s * 0.04f);
+                    car.lineTo(cx - s * 0.14f, cy - s * 0.24f);
+                    car.lineTo(cx + s * 0.14f, cy - s * 0.24f);
+                    car.lineTo(cx + s * 0.25f, cy - s * 0.04f);
+                    car.lineTo(cx + s * 0.30f, cy + s * 0.14f);
                     car.close();
                     c.drawPath(car, mStroke);
-                    c.drawLine(cx - s * 0.26f, cy + s * 0.28f, cx + s * 0.26f, cy + s * 0.28f, mStroke);
-                    c.drawCircle(cx - s * 0.30f, cy + s * 0.28f, s * 0.07f, mStroke);
-                    c.drawCircle(cx + s * 0.30f, cy + s * 0.28f, s * 0.07f, mStroke);
+                    c.drawLine(cx - s * 0.21f, cy - s * 0.03f, cx + s * 0.21f, cy - s * 0.03f, mStroke);
+                    c.drawLine(cx - s * 0.23f, cy + s * 0.14f, cx - s * 0.23f, cy + s * 0.20f, mStroke);
+                    c.drawLine(cx + s * 0.23f, cy + s * 0.14f, cx + s * 0.23f, cy + s * 0.20f, mStroke);
+                    // Wrench bar underneath
+                    c.drawLine(cx - s * 0.22f, cy + s * 0.31f, cx + s * 0.22f, cy + s * 0.31f, mStroke);
+                    c.drawArc(new RectF(cx - s * 0.36f, cy + s * 0.22f, cx - s * 0.20f, cy + s * 0.40f), 45, 270, false, mStroke);
+                    c.drawArc(new RectF(cx + s * 0.20f, cy + s * 0.22f, cx + s * 0.36f, cy + s * 0.40f), -135, 270, false, mStroke);
                     break;
                 }
                 case POI_FASTFOOD: {
@@ -169,37 +173,42 @@ public final class CcncSearchIcons {
                     break;
                 }
                 case POI_SCENIC: {
-                    // Winding road + 2 trees
-                    Path road = new Path();
-                    road.moveTo(cx - s * 0.08f, cy + s * 0.34f);
-                    road.quadTo(cx - s * 0.08f, cy + s * 0.08f, cx, cy - s * 0.12f);
-                    c.drawPath(road, mStroke);
-                    Path road2 = new Path();
-                    road2.moveTo(cx + s * 0.12f, cy + s * 0.34f);
-                    road2.quadTo(cx + s * 0.06f, cy + s * 0.08f, cx + s * 0.02f, cy - s * 0.12f);
-                    c.drawPath(road2, mStroke);
-                    c.drawCircle(cx - s * 0.24f, cy - s * 0.06f, s * 0.13f, mStroke);
-                    c.drawLine(cx - s * 0.24f, cy + s * 0.07f, cx - s * 0.24f, cy + s * 0.26f, mStroke);
-                    c.drawCircle(cx + s * 0.24f, cy - s * 0.14f, s * 0.13f, mStroke);
-                    c.drawLine(cx + s * 0.24f, cy - s * 0.01f, cx + s * 0.24f, cy + s * 0.20f, mStroke);
+                    // Winding S-road + two slender trees matching ccNC reference
+                    Path rL = new Path();
+                    rL.moveTo(cx - s * 0.24f, cy + s * 0.34f);
+                    rL.cubicTo(cx + s * 0.08f, cy + s * 0.16f, cx - s * 0.10f, cy - s * 0.04f, cx + s * 0.02f, cy - s * 0.26f);
+                    c.drawPath(rL, mStroke);
+                    Path rR = new Path();
+                    rR.moveTo(cx + s * 0.06f, cy + s * 0.34f);
+                    rR.cubicTo(cx + s * 0.22f, cy + s * 0.12f, cx + s * 0.02f, cy - s * 0.04f, cx + s * 0.08f, cy - s * 0.26f);
+                    c.drawPath(rR, mStroke);
+                    c.drawOval(new RectF(cx - s * 0.35f, cy - s * 0.22f, cx - s * 0.16f, cy + s * 0.03f), mStroke);
+                    c.drawLine(cx - s * 0.255f, cy + s * 0.03f, cx - s * 0.255f, cy + s * 0.20f, mStroke);
+                    c.drawOval(new RectF(cx + s * 0.17f, cy - s * 0.28f, cx + s * 0.35f, cy - s * 0.05f), mStroke);
+                    c.drawLine(cx + s * 0.26f, cy - s * 0.05f, cx + s * 0.26f, cy + s * 0.16f, mStroke);
                     break;
                 }
                 case POI_CARWASH: {
+                    // Front car silhouette with wheels + roof water spray droplets matching ccNC reference
                     Path car = new Path();
-                    car.moveTo(cx - s * 0.28f, cy + s * 0.24f);
-                    car.lineTo(cx - s * 0.24f, cy + s * 0.04f);
-                    car.lineTo(cx - s * 0.12f, cy - s * 0.08f);
-                    car.lineTo(cx + s * 0.12f, cy - s * 0.08f);
-                    car.lineTo(cx + s * 0.24f, cy + s * 0.04f);
-                    car.lineTo(cx + s * 0.28f, cy + s * 0.24f);
+                    car.moveTo(cx - s * 0.28f, cy + s * 0.22f);
+                    car.lineTo(cx - s * 0.24f, cy + s * 0.06f);
+                    car.lineTo(cx - s * 0.14f, cy - s * 0.08f);
+                    car.lineTo(cx + s * 0.14f, cy - s * 0.08f);
+                    car.lineTo(cx + s * 0.24f, cy + s * 0.06f);
+                    car.lineTo(cx + s * 0.28f, cy + s * 0.22f);
                     car.close();
                     c.drawPath(car, mStroke);
-                    // Water spray rays
-                    c.drawLine(cx - s * 0.18f, cy - s * 0.32f, cx - s * 0.12f, cy - s * 0.18f, mStroke);
-                    c.drawLine(cx, cy - s * 0.34f, cx, cy - s * 0.18f, mStroke);
-                    c.drawLine(cx + s * 0.18f, cy - s * 0.32f, cx + s * 0.12f, cy - s * 0.18f, mStroke);
-                    c.drawLine(cx - s * 0.34f, cy - s * 0.18f, cx - s * 0.24f, cy - s * 0.12f, mStroke);
-                    c.drawLine(cx + s * 0.34f, cy - s * 0.18f, cx + s * 0.24f, cy - s * 0.12f, mStroke);
+                    c.drawLine(cx - s * 0.19f, cy + s * 0.07f, cx + s * 0.19f, cy + s * 0.07f, mStroke);
+                    c.drawLine(cx - s * 0.21f, cy + s * 0.22f, cx - s * 0.21f, cy + s * 0.31f, mStroke);
+                    c.drawLine(cx + s * 0.21f, cy + s * 0.22f, cx + s * 0.21f, cy + s * 0.31f, mStroke);
+                    // Water spray jets
+                    c.drawLine(cx - s * 0.20f, cy - s * 0.28f, cx - s * 0.12f, cy - s * 0.16f, mStroke);
+                    c.drawLine(cx - s * 0.08f, cy - s * 0.34f, cx - s * 0.04f, cy - s * 0.18f, mStroke);
+                    c.drawLine(cx + s * 0.08f, cy - s * 0.34f, cx + s * 0.04f, cy - s * 0.18f, mStroke);
+                    c.drawLine(cx + s * 0.20f, cy - s * 0.28f, cx + s * 0.12f, cy - s * 0.16f, mStroke);
+                    c.drawLine(cx - s * 0.33f, cy - s * 0.14f, cx - s * 0.24f, cy - s * 0.08f, mStroke);
+                    c.drawLine(cx + s * 0.33f, cy - s * 0.14f, cx + s * 0.24f, cy - s * 0.08f, mStroke);
                     break;
                 }
                 case POI_BANK: {

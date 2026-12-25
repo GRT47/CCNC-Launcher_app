@@ -109,14 +109,14 @@ public class CcncKeyboardView extends LinearLayout {
     private void rebuildKeys() {
         removeAllViews();
         int gap = dp(4);
-        int keyH = dp(46);
+        int keyH = dp(55);
 
         // Row 1: Digits 1..0
         LinearLayout r1 = new LinearLayout(mCtx);
         r1.setOrientation(HORIZONTAL);
         for (int i = 0; i < DIGITS.length; i++) {
             final String ch = DIGITS[i];
-            View k = makeKey(ch, 19f, 0xFF3E4550, 0xFFF2F5F8, () -> onCharKey(ch, true));
+            View k = makeKey(ch, 20f, 0xFF343B45, 0xFFF2F5F8, () -> onCharKey(ch, true));
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, keyH, 1f);
             if (i > 0) lp.leftMargin = gap;
             r1.addView(k, lp);
@@ -130,7 +130,7 @@ public class CcncKeyboardView extends LinearLayout {
         r2.setOrientation(HORIZONTAL);
         for (int i = 0; i < row2.length; i++) {
             final String ch = row2[i];
-            View k = makeKey(ch, 18.5f, 0xFF39404A, 0xFFF2F5F8, () -> onCharKey(ch, false));
+            View k = makeKey(ch, 19.5f, 0xFF2E353F, 0xFFF2F5F8, () -> onCharKey(ch, false));
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, keyH, 1f);
             if (i > 0) lp.leftMargin = gap;
             r2.addView(k, lp);
@@ -151,7 +151,7 @@ public class CcncKeyboardView extends LinearLayout {
         r3.setOrientation(HORIZONTAL);
         for (int i = 0; i < row3.length; i++) {
             final String ch = row3[i];
-            View k = makeKey(ch, 18.5f, 0xFF39404A, 0xFFF2F5F8, () -> onCharKey(ch, false));
+            View k = makeKey(ch, 19.5f, 0xFF2E353F, 0xFFF2F5F8, () -> onCharKey(ch, false));
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, keyH, 1f);
             if (i > 0) lp.leftMargin = gap;
             r3.addView(k, lp);
@@ -164,7 +164,7 @@ public class CcncKeyboardView extends LinearLayout {
         r4.setOrientation(HORIZONTAL);
         for (int i = 0; i < row4.length; i++) {
             final String ch = row4[i];
-            View k = makeKey(ch, 18.5f, 0xFF39404A, 0xFFF2F5F8, () -> onCharKey(ch, false));
+            View k = makeKey(ch, 19.5f, 0xFF2E353F, 0xFFF2F5F8, () -> onCharKey(ch, false));
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, keyH, 1f);
             if (i > 0) lp.leftMargin = gap;
             r4.addView(k, lp);
@@ -182,7 +182,7 @@ public class CcncKeyboardView extends LinearLayout {
 
         // Tall Backspace spanning rows 3 & 4
         FrameLayout bsKey = new FrameLayout(mCtx);
-        bsKey.setBackground(keyBg(0xFF2D333C));
+        bsKey.setBackground(keyBg(0xFF252B34));
         ImageView bsIv = new ImageView(mCtx);
         bsIv.setImageResource(R.drawable.ic_ccnc_backspace);
         bsIv.setColorFilter(0xFFDDE3EA);
@@ -209,14 +209,14 @@ public class CcncKeyboardView extends LinearLayout {
         LinearLayout r5 = new LinearLayout(mCtx);
         r5.setOrientation(HORIZONTAL);
 
-        View shiftKey = makeKey("↑", 16f, mShift ? 0xFF197282 : 0xFF39404A,
+        View shiftKey = makeKey("↑", 16f, mShift ? 0xFF197282 : 0xFF2E353F,
                 mShift ? 0xFFFFFFFF : 0xFFE6ECF2, () -> {
                     mShift = !mShift;
                     rebuildKeys();
                 });
         r5.addView(shiftKey, rowLp(0.95f, keyH, 0));
 
-        View symKey = makeKey(mMode == MODE_SYM ? "한글" : "&#", 13.5f, 0xFF39404A, 0xFFE6ECF2, () -> {
+        View symKey = makeKey(mMode == MODE_SYM ? "한글" : "&#", 13.5f, 0xFF2E353F, 0xFFE6ECF2, () -> {
             flushComposition();
             mMode = (mMode == MODE_SYM) ? MODE_KO : MODE_SYM;
             mShift = false;
@@ -224,14 +224,14 @@ public class CcncKeyboardView extends LinearLayout {
         });
         r5.addView(symKey, rowLp(0.95f, keyH, gap));
 
-        View dashKey = makeKey("-", 18f, 0xFF39404A, 0xFFE6ECF2, () -> onCharKey("-", true));
+        View dashKey = makeKey("-", 18f, 0xFF2E353F, 0xFFE6ECF2, () -> onCharKey("-", true));
         r5.addView(dashKey, rowLp(0.95f, keyH, gap));
 
-        View spaceKey = makeKey("␣", 18f, 0xFF39404A, 0xFFD0D8E2, () -> onCharKey(" ", true));
+        View spaceKey = makeKey("␣", 18f, 0xFF2E353F, 0xFFD0D8E2, () -> onCharKey(" ", true));
         r5.addView(spaceKey, rowLp(3.0f, keyH, gap));
 
         String langLbl = (mMode == MODE_EN) ? "한글" : "ABC";
-        View langKey = makeKey(langLbl, 13.5f, 0xFF39404A, 0xFFE6ECF2, () -> {
+        View langKey = makeKey(langLbl, 13.5f, 0xFF2E353F, 0xFFE6ECF2, () -> {
             flushComposition();
             mMode = (mMode == MODE_EN) ? MODE_KO : MODE_EN;
             mShift = false;
@@ -240,7 +240,7 @@ public class CcncKeyboardView extends LinearLayout {
         r5.addView(langKey, rowLp(1.1f, keyH, gap));
 
         FrameLayout gearKey = new FrameLayout(mCtx);
-        gearKey.setBackground(keyBg(0xFF39404A));
+        gearKey.setBackground(keyBg(0xFF2E353F));
         ImageView gearIv = new ImageView(mCtx);
         gearIv.setImageResource(R.drawable.ic_ccnc_settings_outline);
         gearIv.setColorFilter(0xFFE6ECF2);
@@ -251,7 +251,7 @@ public class CcncKeyboardView extends LinearLayout {
         });
         r5.addView(gearKey, rowLp(0.95f, keyH, gap));
 
-        mSubmitBtn = makeKey("확인", 14.5f, 0xFF343B45, 0xFF9AA4B2, () -> {
+        mSubmitBtn = makeKey("확인", 15f, 0xFF2B323C, 0xFF8C96A4, () -> {
             flushComposition();
             String t = getText().trim();
             if (mListener != null && !t.isEmpty()) mListener.onSubmit(t);
@@ -268,7 +268,7 @@ public class CcncKeyboardView extends LinearLayout {
     private void updateSubmitStyle() {
         if (mSubmitBtn == null) return;
         boolean hasText = !getText().trim().isEmpty();
-        mSubmitBtn.setBackground(keyBg(hasText ? 0xFF197282 : 0xFF343B45));
+        mSubmitBtn.setBackground(keyBg(hasText ? 0xFF197282 : 0xFF2B323C));
         mSubmitBtn.setTextColor(hasText ? 0xFFFFFFFF : 0xFF8C96A4);
     }
 
