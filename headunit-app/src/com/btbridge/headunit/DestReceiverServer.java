@@ -172,6 +172,9 @@ public final class DestReceiverServer {
             final String finalLabel = label;
             final String finalUri = uri;
             final boolean autoStart = validCoords && HeadunitPrefs.isDestAutoStartEnabled(mAppCtx);
+            CcncSearchStore.addRecent(mAppCtx, new CcncSearchStore.PlaceItem(
+                    "", finalLabel, query.equals(finalLabel) ? "" : query, "BT 전송", "",
+                    validCoords ? lat : 0.0, validCoords ? lng : 0.0, System.currentTimeMillis()));
             mMain.post(() -> {
                 Toast.makeText(mAppCtx, "목적지 수신: " + finalLabel, Toast.LENGTH_SHORT).show();
                 ExternalAppActivity.launchDestination(mAppCtx, finalUri, autoStart);

@@ -3,6 +3,7 @@ MODDIR=${0%/*}
 LOG=/data/local/tmp/bt_headunit.log
 OVERLAY_STATE=/data/local/tmp/bt_headunit_overlay.state
 OVERLAY_PKG=com.btbridge.bluetooth.overlay
+SYSUI_OVERLAY_PKG=com.btbridge.systemui.overlay
 
 log_msg() {
     echo "[service $(date '+%Y-%m-%d %H:%M:%S' 2>/dev/null || echo boot)] $*" >> "$LOG" 2>/dev/null || true
@@ -32,6 +33,17 @@ else
     log_msg "RRO overlay $OVERLAY_PKG not registered in OverlayManager"
 fi
 chmod 0644 "$OVERLAY_STATE" 2>/dev/null || true
+
+# Enable dynamic RRO hiding nMirrorOS CarNavigationRestoreHandle0 (0dp x 0dp).
+if cmd overlay list com.android.systemui 2>/dev/null | grep -q "$SYSUI_OVERLAY_PKG"; then
+    if cmd overlay enable --user 0 "$SYSUI_OVERLAY_PKG" >>"$LOG" 2>&1; then
+        log_msg "Enabled RRO overlay $SYSUI_OVERLAY_PKG"
+    else
+        log_msg "Failed to enable RRO overlay $SYSUI_OVERLAY_PKG"
+    fi
+else
+    log_msg "RRO overlay $SYSUI_OVERLAY_PKG not registered in OverlayManager"
+fi
 
 # Ensure persistent AAC/SBC codec mode + 500ms A2DP Sink buffer patch is mounted after boot.
 if ! grep -q " /apex/com.android.bt/lib64/libbluetooth_jni.so " /proc/mounts 2>/dev/null; then

@@ -46,6 +46,16 @@ public final class HeadunitPrefs {
     public static final String KEY_UPDATE_LAST_CHECK_MS = "ccnc_update_last_check_ms";
     public static final String KEY_UPDATE_SKIP_TAG = "ccnc_update_skip_tag";
     public static final String KEY_UPDATE_REPO = "ccnc_update_repo";
+    public static final String KEY_HUD_SHOW_SPEED = "ccnc_hud_show_speed";
+    public static final String KEY_HUD_SHOW_TBT = "ccnc_hud_show_tbt";
+    public static final String KEY_HUD_SHOW_LANE = "ccnc_hud_show_lane";
+    public static final String KEY_HUD_DIST_MODE = "ccnc_hud_dist_mode"; // 0=구간별, 1=합산
+    public static final String KEY_HUD_SHOW_CAMERA = "ccnc_hud_show_camera";
+    public static final String KEY_HUD_CAM_ALERT_M = "ccnc_hud_cam_alert_m"; // 0=항상, 300, 600, 1000
+    public static final String KEY_HUD_OVER_SPEED_WARN = "ccnc_hud_over_speed_warn";
+    public static final String KEY_HUD_SHOW_AVG_SPEED = "ccnc_hud_show_avg_speed";
+    public static final String KEY_HUD_LARGE_TEXT = "ccnc_hud_large_text";
+    public static final String KEY_HUD_THEME_MODE = "ccnc_hud_theme_mode"; // 0=자동, 1=라이트, 2=다크
     public static final String KEY_TOUCH_BEEP = "ccnc_touch_beep";
     public static final String KEY_TOUCH_BEEP_VOL = "ccnc_touch_beep_vol";
     public static final String KEY_EXTERNAL_DOCK = "ccnc_external_dock";
@@ -258,6 +268,28 @@ public final class HeadunitPrefs {
         String s = prefs(ctx).getString(KEY_UPDATE_REPO, AppUpdater.DEFAULT_REPO);
         return (s != null && !s.trim().isEmpty()) ? s.trim() : AppUpdater.DEFAULT_REPO;
     }
+
+    // ccNC Navigation Settings (applied live to ExternalAppActivity HUD)
+    public static boolean isHudShowSpeed(Context ctx) { return prefs(ctx).getBoolean(KEY_HUD_SHOW_SPEED, true); }
+    public static void setHudShowSpeed(Context ctx, boolean v) { prefs(ctx).edit().putBoolean(KEY_HUD_SHOW_SPEED, v).apply(); }
+    public static boolean isHudShowTbt(Context ctx) { return prefs(ctx).getBoolean(KEY_HUD_SHOW_TBT, true); }
+    public static void setHudShowTbt(Context ctx, boolean v) { prefs(ctx).edit().putBoolean(KEY_HUD_SHOW_TBT, v).apply(); }
+    public static boolean isHudShowLane(Context ctx) { return prefs(ctx).getBoolean(KEY_HUD_SHOW_LANE, true); }
+    public static void setHudShowLane(Context ctx, boolean v) { prefs(ctx).edit().putBoolean(KEY_HUD_SHOW_LANE, v).apply(); }
+    public static int getHudDistMode(Context ctx) { return prefs(ctx).getInt(KEY_HUD_DIST_MODE, 0); }
+    public static void setHudDistMode(Context ctx, int v) { prefs(ctx).edit().putInt(KEY_HUD_DIST_MODE, v == 1 ? 1 : 0).apply(); }
+    public static boolean isHudShowCamera(Context ctx) { return prefs(ctx).getBoolean(KEY_HUD_SHOW_CAMERA, true); }
+    public static void setHudShowCamera(Context ctx, boolean v) { prefs(ctx).edit().putBoolean(KEY_HUD_SHOW_CAMERA, v).apply(); }
+    public static int getHudCamAlertMeters(Context ctx) { return prefs(ctx).getInt(KEY_HUD_CAM_ALERT_M, 0); }
+    public static void setHudCamAlertMeters(Context ctx, int m) { prefs(ctx).edit().putInt(KEY_HUD_CAM_ALERT_M, m).apply(); }
+    public static boolean isHudOverSpeedWarn(Context ctx) { return prefs(ctx).getBoolean(KEY_HUD_OVER_SPEED_WARN, true); }
+    public static void setHudOverSpeedWarn(Context ctx, boolean v) { prefs(ctx).edit().putBoolean(KEY_HUD_OVER_SPEED_WARN, v).apply(); }
+    public static boolean isHudShowAvgSpeed(Context ctx) { return prefs(ctx).getBoolean(KEY_HUD_SHOW_AVG_SPEED, true); }
+    public static void setHudShowAvgSpeed(Context ctx, boolean v) { prefs(ctx).edit().putBoolean(KEY_HUD_SHOW_AVG_SPEED, v).apply(); }
+    public static boolean isHudLargeText(Context ctx) { return prefs(ctx).getBoolean(KEY_HUD_LARGE_TEXT, false); }
+    public static void setHudLargeText(Context ctx, boolean v) { prefs(ctx).edit().putBoolean(KEY_HUD_LARGE_TEXT, v).apply(); }
+    public static int getHudThemeMode(Context ctx) { return prefs(ctx).getInt(KEY_HUD_THEME_MODE, 0); }
+    public static void setHudThemeMode(Context ctx, int m) { prefs(ctx).edit().putInt(KEY_HUD_THEME_MODE, Math.max(0, Math.min(2, m))).apply(); }
 
     public static boolean isTouchBeepEnabled(Context ctx) {
         return prefs(ctx).getBoolean(KEY_TOUCH_BEEP, true);

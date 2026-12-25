@@ -23,6 +23,7 @@ public class MapDisplayProvider extends ContentProvider {
     public static final String METHOD_REPORT_LANE = "report_lane";
     public static final String METHOD_REPORT_TURN = "report_turn";
     public static final String METHOD_REPORT_SAFETY = "report_safety";
+    public static final String METHOD_REPORT_SEARCH = "report_search";
 
     public static volatile Surface sSurface;
     public static volatile int sWidth;
@@ -36,7 +37,10 @@ public class MapDisplayProvider extends ContentProvider {
     public static volatile long sTurnTimeMs = 0L;
     public static volatile String sSafetyData = "";
     public static volatile long sSafetyTimeMs = 0L;
+    public static volatile String sSearchData = "";
+    public static volatile long sSearchTimeMs = 0L;
     public static volatile Runnable sLaneListener;
+    public static volatile Runnable sSearchListener;
     public static volatile Messenger sHostMessenger;
     public static volatile DaemonListener sListener;
 
@@ -118,6 +122,18 @@ public class MapDisplayProvider extends ContentProvider {
             sSafetyTimeMs = System.currentTimeMillis();
             Runnable listener = sLaneListener;
             if (listener != null) listener.run();
+            Bundle reply = new Bundle();
+            reply.putBoolean("ok", true);
+            return reply;
+        }
+        if (METHOD_REPORT_SEARCH.equals(method)) {
+            if (uid != 2000 && uid != 0 && !isNaverMapCaller(uid)) {
+                throw new SecurityException("Unauthorized caller uid=" + uid);
+            }
+            sSearchData = arg != null ? arg : "";
+            sSearchTimeMs = System.currentTimeMillis();
+            Runnable sl = sSearchListener;
+            if (sl != null) sl.run();
             Bundle reply = new Bundle();
             reply.putBoolean("ok", true);
             return reply;

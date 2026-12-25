@@ -64,6 +64,23 @@ Invoke-Checked "apksigner overlay" {
     & $ApkSigner sign --ks $Keystore --ks-pass pass:android --key-pass pass:android --ks-key-alias androiddebugkey --out $OverlaySigned $OverlayAligned
 }
 
+Write-Host "=== 1b. Building SystemUI RRO overlay APK ==="
+$SysUiOverlayBuild = Join-Path $BuildDir "sysui-overlay"
+New-Item -ItemType Directory -Force -Path $SysUiOverlayBuild | Out-Null
+$SysUiOverlayResZip = Join-Path $SysUiOverlayBuild "res.zip"
+$SysUiOverlayUnsigned = Join-Path $SysUiOverlayBuild "overlay-unsigned.apk"
+$SysUiOverlayAligned = Join-Path $SysUiOverlayBuild "overlay-aligned.apk"
+$SysUiOverlaySigned = Join-Path $SysUiOverlayBuild "BtSystemUiOverlay.apk"
+
+Invoke-Checked "aapt2 compile sysui overlay" { & $Aapt2 compile --dir (Join-Path $Root "sysui-overlay\res") -o $SysUiOverlayResZip }
+Invoke-Checked "aapt2 link sysui overlay" {
+    & $Aapt2 link -I $AndroidJar --manifest (Join-Path $Root "sysui-overlay\AndroidManifest.xml") -o $SysUiOverlayUnsigned $SysUiOverlayResZip
+}
+Invoke-Checked "zipalign sysui overlay" { & $ZipAlign -p -f 4 $SysUiOverlayUnsigned $SysUiOverlayAligned }
+Invoke-Checked "apksigner sysui overlay" {
+    & $ApkSigner sign --ks $Keystore --ks-pass pass:android --key-pass pass:android --ks-key-alias androiddebugkey --out $SysUiOverlaySigned $SysUiOverlayAligned
+}
+
 Write-Host "=== 2. Building standalone Head Unit APK ==="
 $AppBuild = Join-Path $BuildDir "app"
 $AppGen = Join-Path $AppBuild "gen"
@@ -102,9 +119,12 @@ Invoke-Checked "javac app" {
     & javac --release 11 -encoding UTF-8 -Xlint:deprecation -cp "$AndroidJar;$XposedStubJar" -d $AppClasses $JavaFiles
 }
 
-$ClassFiles = Get-ChildItem -Path $AppClasses -Recurse -Filter "*.class" | Select-Object -ExpandProperty FullName
+$AppClassesJar = Join-Path $AppBuild "app-classes.jar"
+Invoke-Checked "jar app classes" {
+    & jar cf $AppClassesJar -C $AppClasses .
+}
 Invoke-Checked "d8 app" {
-    & $D8 --lib $AndroidJar --min-api 31 --output $AppDex $ClassFiles
+    & $D8 --lib $AndroidJar --min-api 31 --output $AppDex $AppClassesJar
 }
 
 Copy-Item $AppUnsigned $AppDexed -Force
@@ -144,6 +164,10 @@ Get-ChildItem -Path $ModSrc -Recurse -File | ForEach-Object {
 $OverlayDstDir = Join-Path $ModStage "system\product\overlay\BtHeadunitOverlay"
 New-Item -ItemType Directory -Force -Path $OverlayDstDir | Out-Null
 Copy-Item $OverlaySigned (Join-Path $OverlayDstDir "BtHeadunitOverlay.apk") -Force
+
+$SysUiOverlayDstDir = Join-Path $ModStage "system\product\overlay\BtSystemUiOverlay"
+New-Item -ItemType Directory -Force -Path $SysUiOverlayDstDir | Out-Null
+Copy-Item $SysUiOverlaySigned (Join-Path $SysUiOverlayDstDir "BtSystemUiOverlay.apk") -Force
 
 if (Test-Path $ModZip) { Remove-Item -Force $ModZip }
 Invoke-Checked "create Magisk zip" {

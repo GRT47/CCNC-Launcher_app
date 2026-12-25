@@ -19,6 +19,9 @@ set_perm "$MODPATH/hfp/prepare-hfp.sh" 0 0 0755
 if [ -f "$MODPATH/system/product/overlay/BtHeadunitOverlay/BtHeadunitOverlay.apk" ]; then
   set_perm "$MODPATH/system/product/overlay/BtHeadunitOverlay/BtHeadunitOverlay.apk" 0 0 0644
 fi
+if [ -f "$MODPATH/system/product/overlay/BtSystemUiOverlay/BtSystemUiOverlay.apk" ]; then
+  set_perm "$MODPATH/system/product/overlay/BtSystemUiOverlay/BtSystemUiOverlay.apk" 0 0 0644
+fi
 
 ui_print "- /vendor partition is NEVER modified in place."
 ui_print "- Reboot to activate Head Unit Bluetooth profiles."

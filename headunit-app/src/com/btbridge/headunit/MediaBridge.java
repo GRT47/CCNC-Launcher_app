@@ -249,6 +249,46 @@ public final class MediaBridge {
         return mActiveSourceLabel;
     }
 
+    public List<MediaSession.QueueItem> getQueue() {
+        try {
+            if (mActiveController != null) {
+                List<MediaSession.QueueItem> q = mActiveController.getQueue();
+                if (q != null) return q;
+            }
+        } catch (Throwable ignored) {}
+        return java.util.Collections.emptyList();
+    }
+
+    public String getQueuePositionLabel() {
+        try {
+            if (mActiveController == null) return "";
+            List<MediaSession.QueueItem> q = mActiveController.getQueue();
+            if (q == null || q.isEmpty()) return "";
+            PlaybackState st = mActiveController.getPlaybackState();
+            long activeId = st != null ? st.getActiveQueueItemId() : MediaSession.QueueItem.UNKNOWN_ID;
+            int idx = 1;
+            if (activeId != MediaSession.QueueItem.UNKNOWN_ID) {
+                for (int i = 0; i < q.size(); i++) {
+                    if (q.get(i).getQueueId() == activeId) {
+                        idx = i + 1;
+                        break;
+                    }
+                }
+            }
+            return idx + "/" + q.size();
+        } catch (Throwable ignored) {
+            return "";
+        }
+    }
+
+    public void skipToQueueItem(long queueId) {
+        try {
+            if (mActiveController != null) {
+                mActiveController.getTransportControls().skipToQueueItem(queueId);
+            }
+        } catch (Throwable ignored) {}
+    }
+
     public boolean isPlaying() {
         return isPlayingState(mLastState);
     }

@@ -22,6 +22,10 @@
 3. **네이버지도 연동 전체화면 ccNC HUD & 하단바 통합**
    - 독립 VirtualDisplay(`BtHeadunitExt`)로 다른 앱 실행 중에도 ccNC 하단바 유지 (겹침/비겹침 모드 선택)
    - 접근성 서비스(`NavBridgeService`) + LSPosed 훅(`NavMapXposedHook`) 연동으로 안전운행·경로안내·경로 제안 화면을 ccNC HUD(TBT 화살표, 차선 안내, 단속 카메라/구간단속 표시)로 재구성
+   - **ccNC 4화면 목적지 검색 오버레이**: 두벌식 한글·초성·영문 키보드, 주변 검색(6×2), 결과 목록·도로명 주소, 주유소/LPG 가격순·거리순 패널
+   - **ccNC 5탭 `내비게이션` 설정** (`표시 정보 / 경로 안내 / 경고 / 지도 화면 / 편의`) 및 경로 안내 취소 시 안전운행 모드 자동 복귀
+   - **ccNC 미디어 플레이어 화면**: 재생 목록(`♪ 1/N`)·앰비언트 배경·샴페인 골드 진행바·슬라이드 오버 제어 드로어
+   - **좌측 하단 복구 핸들 숨김 RRO (`sysui-overlay`)**: `nMirrorOS`의 `CarNavigationRestoreHandle0`을 `0dp×0dp`로 비활성화 (`cmd overlay disable --user 0 com.btbridge.systemui.overlay`로 즉시 복구 가능)
 
 4. **무화면 블루투스 목적지 수신 (`BtHeadunitDestBridge`)**
    - 클래식 BT RFCOMM/SPP 서버(UUID `b7b21d6e-4c1a-4f3b-9e8a-7f3a2c1d0001`, **페어링된 기기만 허용**)
@@ -38,7 +42,7 @@
 
 | 브랜치 | 내용 | 최신 릴리스 |
 | --- | --- | --- |
-| **`headunit-app`** (기본) | 헤드유닛 앱(`BtHeadunit.apk`), Magisk 모듈(`bt-headunit-magisk.zip`), RRO 오버레이, Xposed 스텁, 빌드 스크립트 | [headunit-v3.4.0](https://github.com/GRT47/CCNC-Launcher_app/releases/tag/headunit-v3.4.0) |
+| **`headunit-app`** (기본) | 헤드유닛 앱(`BtHeadunit.apk`), Magisk 모듈(`bt-headunit-magisk.zip`), RRO 오버레이, Xposed 스텁, 빌드 스크립트 | [headunit-v3.6.1](https://github.com/GRT47/CCNC-Launcher_app/releases/tag/headunit-v3.6.1) |
 | **`sender-app`** | 메인폰(S23+)용 무화면 목적지 전송 앱(`BtDestSender.apk`), 독립 빌드 스크립트 | [sender-v1.1.0](https://github.com/GRT47/CCNC-Launcher_app/releases/tag/sender-v1.1.0) |
 
 ---
@@ -50,9 +54,9 @@
 - **Zygisk + LSPosed** (네이버지도 순수 지도 표시 C안 및 전체화면 ccNC HUD 사용 시 필수 — 실기기 검증: `zygisk_lsposed 2.2.3 (7982)`)
 
 ### 2. Magisk 모듈 설치
-1. [headunit-v3.4.0 릴리스](https://github.com/GRT47/CCNC-Launcher_app/releases/tag/headunit-v3.4.0)에서 **`bt-headunit-magisk.zip`** 다운로드
+1. [headunit-v3.6.1 릴리스](https://github.com/GRT47/CCNC-Launcher_app/releases/tag/headunit-v3.6.1)에서 **`bt-headunit-magisk.zip`** 다운로드
 2. **Magisk → 모듈 → 저장소에서 설치**로 ZIP 플래싱 후 재부팅
-   - A2DP Sink, AVRCP Controller, HFP Client, PBAP/MAP Client, Car/Hands-free CoD, AutoFocus RRO, HFP 오디오 라우팅이 적용됩니다.
+   - A2DP Sink, AVRCP Controller, HFP Client, PBAP/MAP Client, Car/Hands-free CoD, AutoFocus RRO, SystemUI 복구 핸들 숨김 RRO, HFP 오디오 라우팅이 적용됩니다.
 
 ### 3. 헤드유닛 앱 설치 및 초기 설정
 1. 같은 릴리스에서 **`BtHeadunit.apk`** 다운로드 후 설치 (`adb install -r BtHeadunit.apk` 또는 기기에서 직접 설치)
@@ -156,6 +160,7 @@ gh release create headunit-v3.4.1 dist\BtHeadunit.apk dist\bt-headunit-magisk.zi
 headunit-app/    # 헤드유닛 런처 앱 소스·리소스·Xposed 진입점
 magisk-module/   # bt_headunit Magisk 모듈 스크립트 및 HFP 오디오 라우팅 설정
 overlay/         # A2DP AutoFocus RRO 오버레이 소스
+sysui-overlay/   # CarNavigationRestoreHandle0 숨김 SystemUI RRO 오버레이 소스
 xposed-stub/     # 컴파일 전용 Xposed API 스텁 (DEX 미포함)
 touch_beep/      # 터치 효과음 원본 WAV
 build.ps1        # Gradle 미사용 원클릭 빌드 스크립트

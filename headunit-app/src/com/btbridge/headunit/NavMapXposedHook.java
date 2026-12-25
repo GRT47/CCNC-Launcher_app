@@ -10,12 +10,18 @@ import android.util.Log;
 import android.view.Display;
 import android.view.View;
 
+import org.json.JSONArray;
+import org.json.JSONObject;
+
 import java.lang.ref.WeakReference;
+import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 import de.robv.android.xposed.IXposedHookLoadPackage;
@@ -40,6 +46,7 @@ public final class NavMapXposedHook implements IXposedHookLoadPackage {
     private static final String METHOD_REPORT_LANE = "report_lane";
     private static final String METHOD_REPORT_TURN = "report_turn";
     private static final String METHOD_REPORT_SAFETY = "report_safety";
+    private static final String METHOD_REPORT_SEARCH = "report_search";
     private static final String CARD_DISPLAY_NAME = "BtHeadunitNav";
     private static final String EXT_DISPLAY_NAME = "BtHeadunitExt";
 
@@ -60,6 +67,11 @@ public final class NavMapXposedHook implements IXposedHookLoadPackage {
     private static volatile Handler sMain;
     private static volatile WeakReference<Activity> sCurrentActivity = new WeakReference<>(null);
     private static volatile boolean sPollScheduled = false;
+    private static final Object SEARCH_LOCK = new Object();
+    private static final LinkedHashMap<String, JSONObject> sSearchBatch = new LinkedHashMap<>();
+    private static volatile String sCurrentSearchQuery = "";
+    private static volatile Runnable sSearchFlushRunnable;
+    private static volatile long sLastSearchSendMs = 0L;
 
     @Override
     public void handleLoadPackage(XC_LoadPackage.LoadPackageParam lpparam) {
@@ -98,6 +110,249 @@ public final class NavMapXposedHook implements IXposedHookLoadPackage {
         });
 
         hookGuidanceLane(lpparam.classLoader);
+        hookSearchResults(lpparam.classLoader);
+    }
+
+    private static void hookSearchResults(ClassLoader cl) {
+        // 1. Hook WebSearchResultItem.toWebSearchPoi() -> captures renewal search map items + fuel marker labels!
+        try {
+            Class<?> itemCls = XposedHelpers.findClass(
+                    "com.naver.map.core.search.renewal.list.WebSearchResultItem", cl);
+            XposedHelpers.findAndHookMethod(itemCls, "toWebSearchPoi", new XC_MethodHook() {
+                @Override
+                protected void afterHookedMethod(MethodHookParam param) {
+                    try {
+                        Object item = param.thisObject;
+                        if (item == null) return;
+                        String id = safeStr(invokeNoArg(item, "getId"));
+                        String name = safeStr(invokeNoArg(item, "getName"));
+                        double x = safeDouble(invokeNoArg(item, "getX"));
+                        double y = safeDouble(invokeNoArg(item, "getY"));
+                        String label = "";
+                        String stylePreset = "";
+                        try {
+                            Object ml = invokeNoArg(item, "getMarkerLabel");
+                            if (ml != null) {
+                                label = safeStr(invokeNoArg(ml, "getText"));
+                                stylePreset = safeStr(invokeNoArg(ml, "getStylePreset"));
+                            }
+                        } catch (Throwable ignored) {}
+                        if (name.isEmpty() && label.isEmpty()) return;
+                        JSONObject o = new JSONObject();
+                        o.put("src", "wsri");
+                        o.put("id", id);
+                        o.put("name", name);
+                        o.put("lng", x);
+                        o.put("lat", y);
+                        o.put("label", label);
+                        o.put("preset", stylePreset);
+                        enqueueSearchItem(id.isEmpty() ? (name + "_" + y + "_" + x) : id, o);
+                        Log.i(TAG, "SEARCH_WSRI id=" + id + " name=" + name + " (" + y + "," + x + ") lbl=" + label);
+                    } catch (Throwable t) {
+                        Log.w(TAG, "wsri hook err: " + t.getMessage());
+                    }
+                }
+            });
+            Log.i(TAG, "Hooked WebSearchResultItem.toWebSearchPoi");
+        } catch (Throwable t) {
+            Log.w(TAG, "hook WebSearchResultItem failed: " + t.getMessage());
+        }
+
+        // 2. Hook SearchResultMapModel.r(int, List) -> captures legacy/native search POI lists (PlacePoi w/ gasPrice!)
+        try {
+            Class<?> mapModelCls = XposedHelpers.findClass(
+                    "com.naver.map.core.search.SearchResultMapModel", cl);
+            XposedHelpers.findAndHookMethod(mapModelCls, "r", int.class, List.class, new XC_MethodHook() {
+                @Override
+                protected void afterHookedMethod(MethodHookParam param) {
+                    try {
+                        List<?> list = (param.args.length > 1 && param.args[1] instanceof List)
+                                ? (List<?>) param.args[1] : null;
+                        if (list == null || list.isEmpty()) return;
+                        Log.i(TAG, "SEARCH_MAPMODEL count=" + list.size() + " cls=" + list.get(0).getClass().getName());
+                        for (Object obj : list) {
+                            JSONObject o = extractPoiObject(obj);
+                            if (o != null) {
+                                String key = o.optString("id", o.optString("name", ""));
+                                enqueueSearchItem(key, o);
+                            }
+                        }
+                    } catch (Throwable t) {
+                        Log.w(TAG, "SearchResultMapModel.r err: " + t.getMessage());
+                    }
+                }
+            });
+            Log.i(TAG, "Hooked SearchResultMapModel.r");
+        } catch (Throwable t) {
+            Log.w(TAG, "hook SearchResultMapModel.r failed: " + t.getMessage());
+        }
+
+        // 3. Probe CustomWebView.loadUrl(String) to observe renewal search web pages
+        try {
+            Class<?> wvCls = XposedHelpers.findClass(
+                    "com.naver.map.core.webview.bridge.CustomWebView", cl);
+            XposedHelpers.findAndHookMethod(wvCls, "loadUrl", String.class, new XC_MethodHook() {
+                @Override
+                protected void beforeHookedMethod(MethodHookParam param) {
+                    String u = param.args.length > 0 && param.args[0] instanceof String
+                            ? (String) param.args[0] : "";
+                    if (!u.isEmpty() && !u.startsWith("javascript:")) {
+                        handleSearchWebUrl(u);
+                        Log.i(TAG, "SEARCH_WV_URL " + (u.length() > 180 ? u.substring(0, 180) : u));
+                    }
+                }
+            });
+            XposedHelpers.findAndHookMethod(wvCls, "loadUrl", String.class, Map.class, new XC_MethodHook() {
+                @Override
+                protected void beforeHookedMethod(MethodHookParam param) {
+                    String u = param.args.length > 0 && param.args[0] instanceof String
+                            ? (String) param.args[0] : "";
+                    if (!u.isEmpty() && !u.startsWith("javascript:")) {
+                        handleSearchWebUrl(u);
+                        Log.i(TAG, "SEARCH_WV_URL2 " + (u.length() > 180 ? u.substring(0, 180) : u));
+                    }
+                }
+            });
+            Log.i(TAG, "Hooked CustomWebView.loadUrl");
+        } catch (Throwable t) {
+            Log.w(TAG, "hook CustomWebView.loadUrl failed: " + t.getMessage());
+        }
+    }
+
+    private static JSONObject extractPoiObject(Object obj) {
+        if (obj == null) return null;
+        try {
+            String name = readFieldStr(obj, "name");
+            if (name.isEmpty()) name = safeStr(invokeNoArg(obj, "getName"));
+            if (name.isEmpty()) return null;
+            String id = readFieldStr(obj, "id");
+            if (id.isEmpty()) id = safeStr(invokeNoArg(obj, "getId"));
+            String road = readFieldStr(obj, "roadAddress");
+            String addr = readFieldStr(obj, "address");
+            if (addr.isEmpty()) addr = safeStr(invokeNoArg(obj, "getAddress"));
+            String tel = readFieldStr(obj, "tel");
+            double lng = readFieldDouble(obj, "x");
+            double lat = readFieldDouble(obj, "y");
+            String thum = readFieldStr(obj, "thumUrl");
+            JSONObject o = new JSONObject();
+            o.put("src", "poi");
+            o.put("id", id);
+            o.put("name", name);
+            o.put("road", road);
+            o.put("addr", addr);
+            o.put("tel", tel);
+            o.put("lng", lng);
+            o.put("lat", lat);
+            o.put("thum", thum);
+            Object gp = readFieldObj(obj, "gasPrice");
+            if (gp != null) {
+                o.put("gas", readFieldStr(gp, "gasoline"));
+                o.put("pgas", readFieldStr(gp, "premiumGasoline"));
+                o.put("dsl", readFieldStr(gp, "diesel"));
+                o.put("lpg", readFieldStr(gp, "lpgPrice"));
+                o.put("self", Boolean.TRUE.equals(readFieldObj(gp, "isSelf")));
+                o.put("minP", Boolean.TRUE.equals(readFieldObj(gp, "isMinPrice")));
+                Object comp = readFieldObj(gp, "gasCompany");
+                if (comp != null) o.put("brand", readFieldStr(comp, "name"));
+            }
+            return o;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static void handleSearchWebUrl(String url) {
+        if (url == null || !url.contains("place.naver.com/place/list")) return;
+        try {
+            String q = Uri.parse(url).getQueryParameter("query");
+            if (q == null) q = "";
+            q = q.trim();
+            synchronized (SEARCH_LOCK) {
+                if (!q.equals(sCurrentSearchQuery)) {
+                    sCurrentSearchQuery = q;
+                    sSearchBatch.clear();
+                }
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    private static void enqueueSearchItem(String key, JSONObject o) {
+        if (key == null || key.isEmpty() || o == null) return;
+        synchronized (SEARCH_LOCK) {
+            sSearchBatch.put(key, o);
+            if (sSearchBatch.size() > 60) {
+                String first = sSearchBatch.keySet().iterator().next();
+                sSearchBatch.remove(first);
+            }
+        }
+        Handler h = sMain != null ? sMain : new Handler(Looper.getMainLooper());
+        if (sSearchFlushRunnable == null) {
+            sSearchFlushRunnable = () -> {
+                JSONObject wrap = new JSONObject();
+                JSONArray arr = new JSONArray();
+                try {
+                    synchronized (SEARCH_LOCK) {
+                        wrap.put("query", sCurrentSearchQuery);
+                        wrap.put("ts", System.currentTimeMillis());
+                        for (JSONObject it : sSearchBatch.values()) arr.put(it);
+                    }
+                    wrap.put("items", arr);
+                    sendSearchBatch(wrap.toString());
+                } catch (Throwable ignored) {}
+            };
+        }
+        h.removeCallbacks(sSearchFlushRunnable);
+        h.postDelayed(sSearchFlushRunnable, 280L);
+    }
+
+    private static void sendSearchBatch(String json) {
+        Context ctx = sAppContext;
+        if (ctx == null) {
+            Activity act = sCurrentActivity.get();
+            if (act != null) ctx = act.getApplicationContext();
+        }
+        if (ctx == null) return;
+        long now = System.currentTimeMillis();
+        if (now - sLastSearchSendMs < 120L) return;
+        sLastSearchSendMs = now;
+        try {
+            ctx.getContentResolver().call(Uri.parse(PROVIDER_URI), METHOD_REPORT_SEARCH, json, null);
+        } catch (Throwable ignored) {}
+    }
+
+    private static Object readFieldObj(Object target, String name) {
+        if (target == null) return null;
+        Class<?> c = target.getClass();
+        while (c != null && c != Object.class) {
+            try {
+                Field f = c.getDeclaredField(name);
+                f.setAccessible(true);
+                return f.get(target);
+            } catch (NoSuchFieldException ignored) {
+                c = c.getSuperclass();
+            } catch (Throwable t) {
+                return null;
+            }
+        }
+        return null;
+    }
+
+    private static String readFieldStr(Object target, String name) {
+        Object v = readFieldObj(target, name);
+        return v instanceof String ? ((String) v).trim() : "";
+    }
+
+    private static double readFieldDouble(Object target, String name) {
+        Object v = readFieldObj(target, name);
+        return v instanceof Number ? ((Number) v).doubleValue() : 0.0;
+    }
+
+    private static String safeStr(Object v) {
+        return v instanceof String ? ((String) v).trim() : "";
+    }
+
+    private static double safeDouble(Object v) {
+        return v instanceof Number ? ((Number) v).doubleValue() : 0.0;
     }
 
     private static void hookGuidanceLane(ClassLoader cl) {
@@ -313,9 +568,15 @@ public final class NavMapXposedHook implements IXposedHookLoadPackage {
     private static String encodeTurnPoint(Object tp, boolean useFromPrev) {
         if (tp == null) return "";
         int distM = -1;
+        int cumDistM = -1;
+        Object rawCum = invokeNoArg(tp, "distance");
+        if (rawCum instanceof Number) {
+            double dc = ((Number) rawCum).doubleValue();
+            if (!Double.isNaN(dc) && !Double.isInfinite(dc) && dc >= 0) cumDistM = (int) Math.round(dc);
+        }
         Object distObj = invokeNoArg(tp, useFromPrev ? "distanceFromPrev" : "distance");
         if (!(distObj instanceof Number) || ((Number) distObj).doubleValue() <= 0) {
-            distObj = invokeNoArg(tp, "distance");
+            distObj = rawCum;
         }
         if (distObj instanceof Number) {
             double d = ((Number) distObj).doubleValue();
@@ -336,7 +597,7 @@ public final class NavMapXposedHook implements IXposedHookLoadPackage {
             Object rn = invokeNoArg(info, "getRoadName");
             if (rn instanceof String) road = ((String) rn).trim();
         }
-        return mapped[0] + "|" + mapped[1] + "|" + distM + "|" + road.replace("|", " ");
+        return mapped[0] + "|" + mapped[1] + "|" + distM + "|" + road.replace("|", " ") + "|" + cumDistM;
     }
 
     private static String[] mapTurnType(String t) {
