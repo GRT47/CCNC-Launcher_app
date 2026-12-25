@@ -133,6 +133,7 @@ public class MainActivity extends Activity implements MediaBridge.Listener, Call
     private boolean mSwitchingCodec = false;
     private OnBackInvokedCallback mBackCallback;
     private boolean mBackCbRegistered = false;
+    private BroadcastReceiver mPackageReceiver;
 
     // Shared media snapshot for Home / Full Media / Bottom mini-player
     private String mCurTitle = "재생 중인 미디어 없음";
@@ -392,6 +393,7 @@ public class MainActivity extends Activity implements MediaBridge.Listener, Call
         AutoConnectService.ensureStarted(this);
         OverlayDockService.ensureRunning(this);
         loadInstalledAppsAsync();
+        registerPackageReceiver();
         mMain.postDelayed(() -> {
             if (!isFinishing() && !isDestroyed() && AppUpdater.shouldAutoCheckNow(this)) {
                 triggerUpdateCheck(false);
@@ -489,6 +491,7 @@ public class MainActivity extends Activity implements MediaBridge.Listener, Call
     @Override
     protected void onDestroy() {
         mDestroyed = true;
+        unregisterPackageReceiver();
         mMain.removeCallbacks(mRecreateForConfig);
         mMain.removeCallbacks(mReturnNavToCard);
         LiveDisplayBridge.setCardListener(null);
@@ -1451,10 +1454,40 @@ public class MainActivity extends Activity implements MediaBridge.Listener, Call
         mBg.execute(() -> {
             List<HeadunitPrefs.AppEntry> apps = HeadunitPrefs.loadLauncherApps(this);
             mMain.post(() -> {
+                if (mDestroyed) return;
                 mInstalledApps = apps;
                 rebuildAppCards();
             });
         });
+    }
+
+    private void registerPackageReceiver() {
+        if (mPackageReceiver != null) return;
+        mPackageReceiver = new BroadcastReceiver() {
+            @Override
+            public void onReceive(Context context, Intent intent) {
+                loadInstalledAppsAsync();
+            }
+        };
+        IntentFilter filter = new IntentFilter();
+        filter.addAction(Intent.ACTION_PACKAGE_ADDED);
+        filter.addAction(Intent.ACTION_PACKAGE_REMOVED);
+        filter.addAction(Intent.ACTION_PACKAGE_REPLACED);
+        filter.addAction(Intent.ACTION_PACKAGE_CHANGED);
+        filter.addDataScheme("package");
+        if (Build.VERSION.SDK_INT >= 33) {
+            registerReceiver(mPackageReceiver, filter, Context.RECEIVER_EXPORTED);
+        } else {
+            registerReceiver(mPackageReceiver, filter);
+        }
+    }
+
+    private void unregisterPackageReceiver() {
+        if (mPackageReceiver == null) return;
+        try {
+            unregisterReceiver(mPackageReceiver);
+        } catch (Throwable ignored) {}
+        mPackageReceiver = null;
     }
 
     // =========================================================================
@@ -3586,6 +3619,9 @@ public class MainActivity extends Activity implements MediaBridge.Listener, Call
         mSettingsScreen.setVisibility(screen == SCR_SETTINGS ? View.VISIBLE : View.GONE);
         if (mExtAppsScreen != null) {
             mExtAppsScreen.setVisibility(screen == SCR_EXT_APPS ? View.VISIBLE : View.GONE);
+            if (screen == SCR_EXT_APPS) {
+                loadInstalledAppsAsync();
+            }
         }
 
         if (screen == SCR_HOME) {
