@@ -9,7 +9,7 @@
 
 ## 화면 미리보기
 
-> 실기기(`1920×720 @ 240dpi`, `v3.6.5`) 기준 캡처입니다. *(전화·기기 연결 화면의 개인 연락처 및 기기 이름은 모자이크 처리했습니다.)*
+> 실기기(`1920×720 @ 240dpi`, `v3.6.6`) 기준 캡처입니다. *(전화·기기 연결 화면의 개인 연락처 및 기기 이름은 모자이크 처리했습니다.)*
 
 | 홈 메인 (실시간 지도 · 미디어 · 전화) | 홈 2페이지 (핵심 메뉴 6카드) |
 | :---: | :---: |
@@ -72,7 +72,7 @@
 
 | 브랜치 | 내용 | 최신 릴리스 |
 | --- | --- | --- |
-| **`headunit-app`** (기본) | 헤드유닛 앱(`BtHeadunit.apk`), Magisk 모듈(`bt-headunit-magisk.zip`), RRO 오버레이, Xposed 스텁, 빌드 스크립트 | [headunit-v3.6.5](https://github.com/GRT47/CCNC-Launcher_app/releases/tag/headunit-v3.6.5) |
+| **`headunit-app`** (기본) | 헤드유닛 앱(`BtHeadunit.apk`), Magisk 모듈(`bt-headunit-magisk.zip`), RRO 오버레이, Xposed 스텁, 빌드 스크립트 | [headunit-v3.6.6](https://github.com/GRT47/CCNC-Launcher_app/releases/tag/headunit-v3.6.6) |
 | **`sender-app`** | 메인폰(S23+)용 무화면 목적지 전송 앱(`BtDestSender.apk`), 독립 빌드 스크립트 | [sender-v1.1.0](https://github.com/GRT47/CCNC-Launcher_app/releases/tag/sender-v1.1.0) |
 
 ---
@@ -84,7 +84,7 @@
 - **Zygisk + LSPosed** (네이버지도 순수 지도 표시 C안 및 전체화면 ccNC HUD 사용 시 필수 — 실기기 검증: `zygisk_lsposed 2.2.3 (7982)`)
 
 ### 2. Magisk 모듈 설치
-1. [headunit-v3.6.5 릴리스](https://github.com/GRT47/CCNC-Launcher_app/releases/tag/headunit-v3.6.5)에서 **`bt-headunit-magisk.zip`** 다운로드
+1. [headunit-v3.6.6 릴리스](https://github.com/GRT47/CCNC-Launcher_app/releases/tag/headunit-v3.6.6)에서 **`bt-headunit-magisk.zip`** 다운로드
 2. **Magisk → 모듈 → 저장소에서 설치**로 ZIP 플래싱 후 재부팅
    - A2DP Sink, AVRCP Controller, HFP Client, PBAP/MAP Client, Car/Hands-free CoD, AutoFocus RRO, SystemUI 복구 핸들 숨김 RRO, HFP 오디오 라우팅이 적용됩니다.
 

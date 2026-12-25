@@ -297,6 +297,7 @@ public class MainActivity extends Activity implements MediaBridge.Listener, Call
     private Button mDockNoOverlapBtn;
     private Button mDockOverlapBtn;
     private Button mNmapBridgeBtn;
+    private Button mAutoScreenOffBtn;
     private TextView mDockModeSubView;
     private TextView mPerAppDpiSummaryView;
     private SeekBar mTouchBeepSeekBar;
@@ -3261,6 +3262,38 @@ public class MainActivity extends Activity implements MediaBridge.Listener, Call
         drvRow.addView(editDrvBtn, wrap());
         card.addView(drvRow, drLp);
 
+        // 5) Auto screen off when power & USB disconnect for 10s
+        LinearLayout pwrOffRow = new LinearLayout(this);
+        pwrOffRow.setOrientation(LinearLayout.HORIZONTAL);
+        pwrOffRow.setGravity(Gravity.CENTER_VERTICAL);
+        pwrOffRow.setPadding(dp(18), dp(12), dp(14), dp(12));
+        pwrOffRow.setBackground(roundRect(getColor(R.color.bg_card), dp(8), Color.TRANSPARENT, 0));
+        LinearLayout.LayoutParams poLp = matchWrap();
+        poLp.topMargin = dp(12);
+        LinearLayout poTexts = new LinearLayout(this);
+        poTexts.setOrientation(LinearLayout.VERTICAL);
+        TextView poT = new TextView(this);
+        poT.setText("전원/USB 분리 시 화면 끄기 (10초)");
+        poT.setTextColor(getColor(R.color.text_primary));
+        poT.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f);
+        poTexts.addView(poT, wrap());
+        TextView poSub = new TextView(this);
+        poSub.setText("충전·USB 연결이 모두 끊기고 10초 내 재연결되지 않으면 화면을 끕니다.");
+        poSub.setTextColor(getColor(R.color.text_secondary));
+        poSub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+        poTexts.addView(poSub, wrap());
+        pwrOffRow.addView(poTexts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        mAutoScreenOffBtn = makeFlatBtn("자동 끄기 ON", getColor(R.color.accent_soft), getColor(R.color.accent), 12.5f);
+        mAutoScreenOffBtn.setOnClickListener(v -> {
+            TouchBeep.play(this);
+            boolean next = !HeadunitPrefs.isAutoScreenOffEnabled(this);
+            HeadunitPrefs.setAutoScreenOffEnabled(this, next);
+            AutoConnectService.notifyRefresh(this);
+            refreshMapSettingsLabels();
+        });
+        pwrOffRow.addView(mAutoScreenOffBtn, wrap());
+        card.addView(pwrOffRow, poLp);
+
         sv.addView(card);
         return sv;
     }
@@ -4180,6 +4213,14 @@ public class MainActivity extends Activity implements MediaBridge.Listener, Call
                 mTouchBeepPctView.setText(pct + "%");
                 mTouchBeepPctView.setTextColor(on ? getColor(R.color.accent) : getColor(R.color.text_muted));
             }
+        }
+        if (mAutoScreenOffBtn != null) {
+            boolean offOn = HeadunitPrefs.isAutoScreenOffEnabled(this);
+            mAutoScreenOffBtn.setText(offOn ? "자동 끄기 ON" : "자동 끄기 OFF");
+            mAutoScreenOffBtn.setBackground(roundRect(
+                    offOn ? getColor(R.color.accent_soft) : getColor(R.color.bg_button),
+                    dp(8), offOn ? getColor(R.color.accent) : getColor(R.color.stroke_subtle), 1));
+            mAutoScreenOffBtn.setTextColor(offOn ? getColor(R.color.accent) : getColor(R.color.text_secondary));
         }
         if (mExternalDockBtn != null) {
             boolean dockOn = HeadunitPrefs.isExternalDockEnabled(this);

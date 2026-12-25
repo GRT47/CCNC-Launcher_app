@@ -15,12 +15,15 @@ import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.os.BatteryManager;
 import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
+import android.os.PowerManager;
 import android.os.SystemClock;
 import android.util.Log;
+import android.widget.Toast;
 
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
@@ -57,6 +60,8 @@ public class AutoConnectService extends Service {
     public static final String EXTRA_STATUS = "status";
 
     private static final long[] BACKOFF_MS = {8000L, 12000L, 15000L, 20000L};
+    private static final long POWER_OFF_DELAY_MS = 10_000L;
+    private static final String ACTION_USB_STATE = "android.hardware.usb.action.USB_STATE";
 
     private static volatile String sLastStatus = "대기 중";
 
@@ -71,8 +76,20 @@ public class AutoConnectService extends Service {
     private long mPausedUntilElapsed = 0L;
     private boolean mRunningTick = false;
     private boolean mReceiverRegistered = false;
+    private boolean mPowerReceiverRegistered = false;
+    private boolean mLastPowerOrUsb = false;
+    private boolean mScreenOffPending = false;
 
     private final Runnable mLoopRunnable = this::runAutoConnectTick;
+    private final Runnable mScreenOffRunnable = this::turnScreenOffIfStillDisconnected;
+
+    private final BroadcastReceiver mPowerReceiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            if (intent == null || intent.getAction() == null) return;
+            handlePowerOrUsbEvent(intent);
+        }
+    };
 
     private final BroadcastReceiver mBtReceiver = new BroadcastReceiver() {
         @Override
@@ -227,7 +244,16 @@ public class AutoConnectService extends Service {
         registerReceiver(mBtReceiver, f);
         mReceiverRegistered = true;
 
-        Log.i(TAG, "AutoConnectService started (apk=" + mApkPath + ")");
+        mLastPowerOrUsb = isPowerOrUsbConnected(this);
+        IntentFilter pf = new IntentFilter();
+        pf.addAction(Intent.ACTION_BATTERY_CHANGED);
+        pf.addAction(Intent.ACTION_POWER_CONNECTED);
+        pf.addAction(Intent.ACTION_POWER_DISCONNECTED);
+        pf.addAction(ACTION_USB_STATE);
+        registerReceiver(mPowerReceiver, pf);
+        mPowerReceiverRegistered = true;
+
+        Log.i(TAG, "AutoConnectService started (apk=" + mApkPath + ", powerOrUsb=" + mLastPowerOrUsb + ")");
     }
 
     @Override
@@ -255,6 +281,10 @@ public class AutoConnectService extends Service {
         }
 
         // ACTION_REFRESH or default sticky restart
+        if (!HeadunitPrefs.isAutoScreenOffEnabled(this) && mScreenOffPending) {
+            mMain.removeCallbacks(mScreenOffRunnable);
+            mScreenOffPending = false;
+        }
         if (mDestServer != null) {
             if (HeadunitPrefs.isDestReceiverEnabled(this) && mAdapter != null && mAdapter.isEnabled()) {
                 mDestServer.start(mAdapter);
@@ -280,9 +310,15 @@ public class AutoConnectService extends Service {
     @Override
     public void onDestroy() {
         mMain.removeCallbacks(mLoopRunnable);
+        mMain.removeCallbacks(mScreenOffRunnable);
+        mScreenOffPending = false;
         if (mDestServer != null) {
             mDestServer.stop();
             mDestServer = null;
+        }
+        if (mPowerReceiverRegistered) {
+            try { unregisterReceiver(mPowerReceiver); } catch (Throwable ignored) {}
+            mPowerReceiverRegistered = false;
         }
         if (mReceiverRegistered) {
             try { unregisterReceiver(mBtReceiver); } catch (Throwable ignored) {}
@@ -295,6 +331,87 @@ public class AutoConnectService extends Service {
     @Override
     public IBinder onBind(Intent intent) {
         return null;
+    }
+
+    private boolean isPowerOrUsbConnected(Context ctx) {
+        try {
+            Intent bat = ctx.registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+            if (bat != null && bat.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0) {
+                return true;
+            }
+        } catch (Throwable ignored) {}
+        try {
+            Intent usb = ctx.registerReceiver(null, new IntentFilter(ACTION_USB_STATE));
+            if (usb != null && (usb.getBooleanExtra("connected", false)
+                    || usb.getBooleanExtra("configured", false)
+                    || usb.getBooleanExtra("host_connected", false))) {
+                return true;
+            }
+        } catch (Throwable ignored) {}
+        return false;
+    }
+
+    private void handlePowerOrUsbEvent(Intent intent) {
+        String action = intent.getAction();
+        boolean connected = isPowerOrUsbConnected(this);
+        if (Intent.ACTION_POWER_CONNECTED.equals(action)) {
+            connected = true;
+        } else if (ACTION_USB_STATE.equals(action)
+                && (intent.getBooleanExtra("connected", false)
+                || intent.getBooleanExtra("configured", false)
+                || intent.getBooleanExtra("host_connected", false))) {
+            connected = true;
+        }
+
+        if (connected) {
+            if (mScreenOffPending) {
+                mMain.removeCallbacks(mScreenOffRunnable);
+                mScreenOffPending = false;
+                Log.i(TAG, "Power/USB reconnected — cancelled 10s screen-off timer");
+                Toast.makeText(this, "전원/USB 재연결 · 화면 끄기 취소", Toast.LENGTH_SHORT).show();
+            }
+            mLastPowerOrUsb = true;
+            return;
+        }
+
+        boolean wasConnected = mLastPowerOrUsb;
+        mLastPowerOrUsb = false;
+        if (!wasConnected && !Intent.ACTION_POWER_DISCONNECTED.equals(action)) {
+            return;
+        }
+        if (!HeadunitPrefs.isAutoScreenOffEnabled(this) || mScreenOffPending) {
+            return;
+        }
+        PowerManager pm = getSystemService(PowerManager.class);
+        if (pm != null && !pm.isInteractive()) {
+            return;
+        }
+        mScreenOffPending = true;
+        mMain.removeCallbacks(mScreenOffRunnable);
+        mMain.postDelayed(mScreenOffRunnable, POWER_OFF_DELAY_MS);
+        Log.i(TAG, "Power/USB disconnected (" + action + ") — turning screen off in 10s");
+        Toast.makeText(this, "전원/USB 연결 끊김 · 10초 후 화면 꺼짐", Toast.LENGTH_SHORT).show();
+    }
+
+    private void turnScreenOffIfStillDisconnected() {
+        mScreenOffPending = false;
+        if (!HeadunitPrefs.isAutoScreenOffEnabled(this)) return;
+        if (isPowerOrUsbConnected(this)) {
+            mLastPowerOrUsb = true;
+            Log.i(TAG, "Screen-off skipped: power/USB already reconnected");
+            return;
+        }
+        PowerManager pm = getSystemService(PowerManager.class);
+        if (pm != null && !pm.isInteractive()) return;
+        Log.i(TAG, "Power/USB still disconnected after 10s — putting screen to sleep (KEYCODE_SLEEP)");
+        mExec.execute(() -> {
+            try {
+                new ProcessBuilder("su", "-c", "input keyevent 223")
+                        .redirectErrorStream(true).start().waitFor();
+            } catch (Throwable t) {
+                Log.w(TAG, "KEYCODE_SLEEP failed: " + t.getMessage());
+            }
+        });
     }
 
     private void scheduleNext(long delayMs, String status) {

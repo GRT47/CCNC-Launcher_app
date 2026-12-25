@@ -61,6 +61,7 @@ public final class HeadunitPrefs {
     public static final String KEY_EXTERNAL_DOCK = "ccnc_external_dock";
     public static final String KEY_DOCK_NO_OVERLAP = "ccnc_dock_no_overlap";
     public static final String KEY_NMAP_BAR_BRIDGE = "ccnc_nmap_bar_bridge";
+    public static final String KEY_AUTO_SCREEN_OFF = "ccnc_auto_screen_off_power_loss";
     public static final String KEY_PKG_DPI_PREFIX = "ccnc_pkg_dpi_";
     public static final String NAVER_MAP_PKG = "com.nhn.android.nmap";
     public static final int DPI_MIN = 120;
@@ -540,6 +541,14 @@ public final class HeadunitPrefs {
         } catch (Throwable ignored) {
             return Collections.emptyList();
         }
+    }
+
+    public static boolean isAutoScreenOffEnabled(Context ctx) {
+        return prefs(ctx).getBoolean(KEY_AUTO_SCREEN_OFF, true);
+    }
+
+    public static void setAutoScreenOffEnabled(Context ctx, boolean enabled) {
+        prefs(ctx).edit().putBoolean(KEY_AUTO_SCREEN_OFF, enabled).apply();
     }
 
     private static SharedPreferences prefs(Context ctx) {
