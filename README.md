@@ -7,6 +7,36 @@
 
 ---
 
+## 화면 미리보기
+
+> 실기기(`1920×720 @ 240dpi`, `v3.6.4`) 기준 캡처입니다. *(전화·기기 연결 화면의 개인 연락처 및 기기 이름은 모자이크 처리했습니다.)*
+
+| 홈 메인 (실시간 지도 · 미디어 · 전화) | 홈 2페이지 (핵심 메뉴 6카드) |
+| :---: | :---: |
+| ![홈 메인](docs/screenshots/01_home.png) | ![홈 2페이지](docs/screenshots/02_home_menu.png) |
+
+| 외부앱 전용 페이지 (6열 그리드) | 미디어 플레이어 |
+| :---: | :---: |
+| ![외부앱](docs/screenshots/03_external_apps.png) | ![미디어](docs/screenshots/04_media.png) |
+
+| 전화 (다이얼패드 · 최근 통화) | 설정 · 기기 연결 |
+| :---: | :---: |
+| ![전화](docs/screenshots/05_phone.png) | ![기기 연결](docs/screenshots/06_settings_devices.png) |
+
+| 설정 · 내비게이션 | 설정 · 시스템 · 진단 |
+| :---: | :---: |
+| ![설정 내비게이션](docs/screenshots/07_settings_nav.png) | ![시스템 진단](docs/screenshots/11_settings_diag.png) |
+
+| 네이버지도 전체화면 ccNC HUD | 내비게이션 상세 설정 (5개 탭) |
+| :---: | :---: |
+| ![전체화면 HUD](docs/screenshots/08_nav_hud.png) | ![내비 상세 설정](docs/screenshots/12_nav_settings_5tab.png) |
+
+| 목적지 검색 (두벌식 한글 키보드) | 주변 검색 (6×2 그리드) |
+| :---: | :---: |
+| ![목적지 검색](docs/screenshots/09_nav_search.png) | ![주변 검색](docs/screenshots/10_nav_nearby.png) |
+
+---
+
 ## 주요 기능
 
 1. **ccNC 스타일 가로 전용 홈 런처**
@@ -42,7 +72,7 @@
 
 | 브랜치 | 내용 | 최신 릴리스 |
 | --- | --- | --- |
-| **`headunit-app`** (기본) | 헤드유닛 앱(`BtHeadunit.apk`), Magisk 모듈(`bt-headunit-magisk.zip`), RRO 오버레이, Xposed 스텁, 빌드 스크립트 | [headunit-v3.6.1](https://github.com/GRT47/CCNC-Launcher_app/releases/tag/headunit-v3.6.1) |
+| **`headunit-app`** (기본) | 헤드유닛 앱(`BtHeadunit.apk`), Magisk 모듈(`bt-headunit-magisk.zip`), RRO 오버레이, Xposed 스텁, 빌드 스크립트 | [headunit-v3.6.4](https://github.com/GRT47/CCNC-Launcher_app/releases/tag/headunit-v3.6.4) |
 | **`sender-app`** | 메인폰(S23+)용 무화면 목적지 전송 앱(`BtDestSender.apk`), 독립 빌드 스크립트 | [sender-v1.1.0](https://github.com/GRT47/CCNC-Launcher_app/releases/tag/sender-v1.1.0) |
 
 ---
@@ -54,7 +84,7 @@
 - **Zygisk + LSPosed** (네이버지도 순수 지도 표시 C안 및 전체화면 ccNC HUD 사용 시 필수 — 실기기 검증: `zygisk_lsposed 2.2.3 (7982)`)
 
 ### 2. Magisk 모듈 설치
-1. [headunit-v3.6.1 릴리스](https://github.com/GRT47/CCNC-Launcher_app/releases/tag/headunit-v3.6.1)에서 **`bt-headunit-magisk.zip`** 다운로드
+1. [headunit-v3.6.4 릴리스](https://github.com/GRT47/CCNC-Launcher_app/releases/tag/headunit-v3.6.4)에서 **`bt-headunit-magisk.zip`** 다운로드
 2. **Magisk → 모듈 → 저장소에서 설치**로 ZIP 플래싱 후 재부팅
    - A2DP Sink, AVRCP Controller, HFP Client, PBAP/MAP Client, Car/Hands-free CoD, AutoFocus RRO, SystemUI 복구 핸들 숨김 RRO, HFP 오디오 라우팅이 적용됩니다.
 
@@ -62,7 +92,7 @@
 1. 같은 릴리스에서 **`BtHeadunit.apk`** 다운로드 후 설치 (`adb install -r BtHeadunit.apk` 또는 기기에서 직접 설치)
 2. 앱 실행 후 요청하는 블루투스·통화·연락처·위치·알림 권한 허용
 3. **Magisk 앱**에서 `BT 헤드유닛`의 루트(`su`) 권한 허용
-4. **기본 홈 런처 / 기본 전화 앱 지정:** `설정 → 화면 · 지도`의 `기본 홈 런처`, `기본 전화앱` 버튼 사용
+4. **기본 홈 런처 / 기본 전화 앱 지정:** `설정 → 시스템 · 진단`의 `기본 홈 런처`, `기본 전화앱` 버튼 사용 (`SystemUI 재시작` 버튼 포함)
 5. **접근성 서비스 활성화** (네이버지도 하단바 통합·HUD 연동용):
    - `설정 → 접근성 → 설치된 앱 → BT 헤드유닛 지도 브릿지` 켜기
    - 또는 ADB:
@@ -94,7 +124,7 @@
    ```bash
    adb shell am force-stop com.nhn.android.nmap
    ```
-4. `BT 헤드유닛` 앱의 **`설정 → 화면 · 지도`**에서 아래 옵션을 설정합니다.
+4. `BT 헤드유닛` 앱의 **`설정 → 내비게이션`**에서 아래 옵션을 설정합니다.
    - 홈 지도 표시 모드: **C안 (LSPosed)**
    - 전체화면 HUD: **전체화면 ccNC HUD ON**
 
@@ -108,14 +138,14 @@
 1. [sender-v1.1.0 릴리스](https://github.com/GRT47/CCNC-Launcher_app/releases/tag/sender-v1.1.0)에서 **`BtDestSender.apk`** 다운로드·설치
 2. `헤드유닛 전송` 앱을 한 번 열어 **근처 기기(블루투스) 권한 허용** 및 페어링된 헤드유닛(`nMirror` 등) 선택 확인
 3. 이후 네이버지도·카카오맵·구글지도·티맵 등에서 **`공유 → 헤드유닛 전송`**을 누르면 앱 화면이 뜨지 않고 백그라운드로 즉시 전송됩니다.
-   - 헤드유닛 `설정 → 화면 · 지도 → BT 목적지 수신 (메인폰 연동)`에서 수신 ON/OFF 및 `경로 제안` / `안내 자동 시작` 모드를 전환할 수 있습니다.
+   - 헤드유닛 `설정 → 내비게이션 → BT 목적지 수신 (메인폰 연동)`에서 수신 ON/OFF 및 `경로 제안` / `안내 자동 시작` 모드를 전환할 수 있습니다.
 
 ---
 
 ## 자동 업데이트 및 참고 사항
 
 - **자동 확인:** 앱 실행 시 마지막 확인으로부터 6시간이 지났으면 GitHub API를 조회하며, 새 버전 발견 시 알림 팝업을 표시합니다.
-- **자동 설치:** `설정 → 진단 · 업데이트 → 자동 설치 ON`을 켜면 확인 즉시 백그라운드에서 다운로드·검증·설치합니다. (기본값은 주행 중 예기치 않은 재시작 방지를 위해 `OFF`)
+- **자동 설치:** `설정 → 시스템 · 진단 → 자동 설치 ON`을 켜면 확인 즉시 백그라운드에서 다운로드·검증·설치합니다. (기본값은 주행 중 예기치 않은 재시작 방지를 위해 `OFF`)
 - **서명 키 주의:** 기존에 설치된 앱과 **동일한 keystore**로 서명된 APK만 자동 업데이트됩니다.
 - **설치 로그 확인:** 루트 자동 설치 결과는 `/data/local/tmp/bt_headunit_update.log`에 기록됩니다.
 
