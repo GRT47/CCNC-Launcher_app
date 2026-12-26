@@ -49,6 +49,7 @@ import android.widget.FrameLayout;
 import android.widget.ImageButton;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 import android.window.OnBackInvokedCallback;
@@ -175,6 +176,8 @@ public class ExternalAppActivity extends Activity
     // Full ccNC Route Proposal Overlay (Image 1: 경로 제안)
     private FrameLayout mPreviewHud;
     private LinearLayout mPreviewRowsBox;
+    private TextView mPreviewOtherBtn;
+    private boolean mPreviewShowAllRoutes = false;
     private TextView mPreviewClockTime;
     private TextView mPreviewClockAmPm;
     private TextView mRestoreHudChip;
@@ -208,6 +211,40 @@ public class ExternalAppActivity extends Activity
 
     // Route Proposal dock controls ([ ▲ 안내 시작 ] [ 경로 탐색 옵션 ] [ 다른 경로 ])
     private LinearLayout mPreviewDockGroup;
+    private TextView mPreviewStartText;
+    private static final long PREVIEW_AUTO_START_MS = 5000L;
+    private long mPreviewAutoStartAtMs = 0L;
+    private boolean mPreviewAutoStartFired = false;
+    private boolean mPreviewAutoStartCancelled = false;
+    private final Runnable mPreviewCountdownTick = new Runnable() {
+        @Override
+        public void run() {
+            if (!isPreviewAutoStartEligible() || mPreviewAutoStartFired
+                    || mPreviewAutoStartCancelled || mPreviewAutoStartAtMs <= 0L) {
+                if (!isPreviewAutoStartEligible()) {
+                    stopPreviewAutoStart(true);
+                }
+                return;
+            }
+            long remMs = mPreviewAutoStartAtMs - SystemClock.uptimeMillis();
+            if (remMs <= 0L) {
+                mPreviewAutoStartAtMs = 0L;
+                mPreviewAutoStartFired = true;
+                updatePreviewStartLabel(0);
+                boolean clicked = NavBridgeService.clickStartRoute();
+                android.util.Log.i("BtHeadunitExt", "Preview 5s idle auto-start -> clicked=" + clicked);
+                if (clicked) {
+                    mMain.postDelayed(NavBridgeService::requestScan, 450L);
+                } else {
+                    mTempRevealOverlay = false;
+                }
+                return;
+            }
+            int sec = Math.max(1, Math.min(5, (int) Math.ceil(remMs / 1000.0)));
+            updatePreviewStartLabel(sec);
+            mMain.postDelayed(this, 200L);
+        }
+    };
     // Search Results dock controls ([ 목적지 설정 ] [ 경유지 추가 ] [ 위치 저장 ] [ 선택지 주변 검색 ])
     private LinearLayout mSearchResultDockGroup;
     private TextView mSearchSaveDockBtn;
@@ -237,6 +274,7 @@ public class ExternalAppActivity extends Activity
 
     private void reenterSafeDrivingNow(String reason) {
         mMain.removeCallbacks(mReenterSafeRunnable);
+        stopPreviewAutoStart(true);
         mReenterSafeScheduled = false;
         if (isFinishing() || isDestroyed()) return;
         if (!HeadunitPrefs.NAVER_MAP_PKG.equals(mPkg) || !HeadunitPrefs.isNaverSafeDriveEnabled(this)) return;
@@ -588,6 +626,7 @@ public class ExternalAppActivity extends Activity
         mMain.removeCallbacks(mClockTick);
         mMain.removeCallbacks(mHideCallDockAfterEnd);
         mMain.removeCallbacks(mReenterSafeRunnable);
+        stopPreviewAutoStart(true);
         mReenterSafeScheduled = false;
         stopCompassUpdates();
         MapDisplayProvider.sHideExtOverlay = false;
@@ -613,6 +652,7 @@ public class ExternalAppActivity extends Activity
         mMain.removeCallbacks(mHideLoadingFallback);
         mMain.removeCallbacks(mClockTick);
         mMain.removeCallbacks(mReenterSafeRunnable);
+        stopPreviewAutoStart(true);
         mReenterSafeScheduled = false;
         stopCompassUpdates();
         MapDisplayProvider.sHideExtOverlay = false;
@@ -1002,6 +1042,7 @@ public class ExternalAppActivity extends Activity
                     }
                 }
                 applyBridgeUi(NavBridgeService.getLastState());
+                syncWindowFocusFlag();
                 if (showResultActions) {
                     if (mDrivingHud != null) mDrivingHud.setVisibility(View.GONE);
                     if (mPreviewHud != null) mPreviewHud.setVisibility(View.GONE);
@@ -1402,6 +1443,7 @@ public class ExternalAppActivity extends Activity
         startBtn.setBackground(makeFlatBox(0xEB177E96, dp(5)));
         startBtn.setOnClickListener(v -> {
             TouchBeep.play(this);
+            stopPreviewAutoStart(true);
             mSelectedRouteIdx = 0;
             mLastRouteKey = "";
             mTempRevealOverlay = false;
@@ -1417,15 +1459,15 @@ public class ExternalAppActivity extends Activity
         sArr.setImageResource(R.drawable.ic_ccnc_arrow);
         sArr.setColorFilter(Color.WHITE);
         startBtn.addView(sArr, new LinearLayout.LayoutParams(dp(13), dp(13)));
-        TextView sTxt = new TextView(this);
-        sTxt.setText("안내 시작");
-        sTxt.setTextColor(Color.WHITE);
-        sTxt.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
-        sTxt.setTypeface(mMedTf);
+        mPreviewStartText = new TextView(this);
+        mPreviewStartText.setText("안내 시작");
+        mPreviewStartText.setTextColor(Color.WHITE);
+        mPreviewStartText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+        mPreviewStartText.setTypeface(mMedTf);
         LinearLayout.LayoutParams stLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         stLp.leftMargin = dp(6);
-        startBtn.addView(sTxt, stLp);
+        startBtn.addView(mPreviewStartText, stLp);
         mPreviewDockGroup.addView(startBtn, new LinearLayout.LayoutParams(0, dp(42), 1.1f));
 
         TextView optBtn = makeDockActionBtn("경로 탐색 옵션", 0xE836414C, 0xFFF0F4F8);
@@ -2817,9 +2859,12 @@ public class ExternalAppActivity extends Activity
         header.setPadding(dp(20), dp(14), dp(20), dp(12));
         card.addView(header);
 
+        ScrollView previewScroll = new ScrollView(this);
         mPreviewRowsBox = new LinearLayout(this);
         mPreviewRowsBox.setOrientation(LinearLayout.VERTICAL);
-        card.addView(mPreviewRowsBox, new LinearLayout.LayoutParams(
+        previewScroll.addView(mPreviewRowsBox, new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        card.addView(previewScroll, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         View div2 = new View(this);
@@ -2830,17 +2875,34 @@ public class ExternalAppActivity extends Activity
         d2Lp.rightMargin = dp(16);
         card.addView(div2, d2Lp);
 
-        TextView otherBtn = new TextView(this);
-        otherBtn.setText("다른 경로");
-        otherBtn.setTextColor(0xFFEAF0F5);
-        otherBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
-        otherBtn.setGravity(Gravity.CENTER);
-        otherBtn.setPadding(dp(12), dp(16), dp(12), dp(16));
-        otherBtn.setOnClickListener(v -> {
+        mPreviewOtherBtn = new TextView(this);
+        mPreviewOtherBtn.setText("다른 경로");
+        mPreviewOtherBtn.setTextColor(0xFFEAF0F5);
+        mPreviewOtherBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+        mPreviewOtherBtn.setGravity(Gravity.CENTER);
+        mPreviewOtherBtn.setPadding(dp(12), dp(14), dp(12), dp(14));
+        mPreviewOtherBtn.setOnClickListener(v -> {
             TouchBeep.play(this);
-            revealOriginalTemporarily();
+            cancelPreviewAutoStartByTouch();
+            NavBridgeService.SafeDriveState st = NavBridgeService.getLastState();
+            List<NavBridgeService.RouteOption> opts = st != null ? st.routeOptions : null;
+            if (opts != null && opts.size() > 3) {
+                mPreviewShowAllRoutes = !mPreviewShowAllRoutes;
+                mLastRouteKey = "";
+                updatePreviewHud(st);
+            } else if (opts != null && opts.size() >= 2) {
+                int nextIdx = (mSelectedRouteIdx + 1) % opts.size();
+                NavBridgeService.RouteOption opt = opts.get(nextIdx);
+                mSelectedRouteIdx = nextIdx;
+                mLastRouteKey = "";
+                NavBridgeService.clickRouteOption(opt);
+                updatePreviewHud(st);
+                Toast.makeText(this, "경로 변경: " + opt.label, Toast.LENGTH_SHORT).show();
+            } else {
+                Toast.makeText(this, "선택 가능한 다른 경로가 없습니다.", Toast.LENGTH_SHORT).show();
+            }
         });
-        card.addView(otherBtn, new LinearLayout.LayoutParams(
+        card.addView(mPreviewOtherBtn, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         FrameLayout.LayoutParams cardLp = new FrameLayout.LayoutParams(
@@ -3770,7 +3832,7 @@ public class ExternalAppActivity extends Activity
         if (mPreviewRowsBox == null) return;
         List<NavBridgeService.RouteOption> opts = st.routeOptions;
         StringBuilder key = new StringBuilder();
-        key.append(mSelectedRouteIdx).append('|').append(st.destination);
+        key.append(mSelectedRouteIdx).append('|').append(mPreviewShowAllRoutes ? 1 : 0).append('|').append(st.destination);
         for (NavBridgeService.RouteOption o : opts) {
             key.append('|').append(o.label).append(':').append(o.duration).append(':').append(o.detail);
         }
@@ -3780,6 +3842,31 @@ public class ExternalAppActivity extends Activity
 
         if (mSelectedRouteIdx >= opts.size()) mSelectedRouteIdx = 0;
         mPreviewRowsBox.removeAllViews();
+
+        int visibleCount = (mPreviewShowAllRoutes || opts.size() <= 3) ? opts.size() : 3;
+        if (opts.size() > 3 && mSelectedRouteIdx >= visibleCount) {
+            mPreviewShowAllRoutes = true;
+            visibleCount = opts.size();
+        }
+        if (mPreviewRowsBox.getParent() instanceof ScrollView) {
+            ScrollView sv = (ScrollView) mPreviewRowsBox.getParent();
+            ViewGroup.LayoutParams slp = sv.getLayoutParams();
+            int maxH = dp(264);
+            int targetH = (mPreviewShowAllRoutes && visibleCount > 3)
+                    ? maxH : ViewGroup.LayoutParams.WRAP_CONTENT;
+            if (slp != null && slp.height != targetH) {
+                slp.height = targetH;
+                sv.setLayoutParams(slp);
+            }
+        }
+        if (mPreviewOtherBtn != null) {
+            if (opts.size() > 3) {
+                int extra = opts.size() - 3;
+                mPreviewOtherBtn.setText(mPreviewShowAllRoutes ? "접기" : ("다른 경로 (+" + extra + ")"));
+            } else {
+                mPreviewOtherBtn.setText("다른 경로");
+            }
+        }
 
         if (opts.isEmpty()) {
             LinearLayout row = new LinearLayout(this);
@@ -3796,7 +3883,7 @@ public class ExternalAppActivity extends Activity
             return;
         }
 
-        for (int i = 0; i < opts.size(); i++) {
+        for (int i = 0; i < visibleCount; i++) {
             final int idx = i;
             final NavBridgeService.RouteOption opt = opts.get(i);
             boolean sel = (i == mSelectedRouteIdx);
@@ -3813,6 +3900,7 @@ public class ExternalAppActivity extends Activity
             row.setBackgroundColor(Color.TRANSPARENT);
             row.setOnClickListener(v -> {
                 TouchBeep.play(this);
+                cancelPreviewAutoStartByTouch();
                 mSelectedRouteIdx = idx;
                 mLastRouteKey = "";
                 NavBridgeService.clickRouteOption(opt);
@@ -4317,15 +4405,20 @@ public class ExternalAppActivity extends Activity
                 if (mAutoStartUntilMs > 0L) {
                     if (SystemClock.uptimeMillis() <= mAutoStartUntilMs) {
                         mAutoStartUntilMs = 0L;
+                        stopPreviewAutoStart(true);
                         mMain.postDelayed(() -> {
                             NavBridgeService.clickStartRoute();
                             mMain.postDelayed(NavBridgeService::requestScan, 500L);
                         }, 350L);
                     } else {
                         mAutoStartUntilMs = 0L;
+                        ensurePreviewAutoStartRunning();
                     }
+                } else {
+                    ensurePreviewAutoStartRunning();
                 }
             } else {
+                stopPreviewAutoStart(true);
                 if (mPreviewHud != null) mPreviewHud.setVisibility(View.GONE);
                 if (mDrivingHud != null) mDrivingHud.setVisibility(View.VISIBLE);
                 updateDrivingHud(st);
@@ -4334,6 +4427,7 @@ public class ExternalAppActivity extends Activity
             return;
         }
 
+        stopPreviewAutoStart(true);
         if (mDrivingHud != null) mDrivingHud.setVisibility(View.GONE);
         if (mPreviewHud != null) mPreviewHud.setVisibility(View.GONE);
         updateMapMediaLayout();
@@ -4353,6 +4447,59 @@ public class ExternalAppActivity extends Activity
         } else {
             applyTextureCrop(0, false);
         }
+    }
+
+    @Override
+    public boolean dispatchTouchEvent(MotionEvent ev) {
+        if (ev != null && isPreviewAutoStartEligible()
+                && !mPreviewAutoStartFired && !mPreviewAutoStartCancelled) {
+            int act = ev.getActionMasked();
+            if (act == MotionEvent.ACTION_DOWN) {
+                cancelPreviewAutoStartByTouch();
+            }
+        }
+        return super.dispatchTouchEvent(ev);
+    }
+
+    private boolean isPreviewAutoStartEligible() {
+        if (isFinishing() || isDestroyed()) return false;
+        if (mTempRevealOverlay) return false;
+        if (mSearchOverlay != null && mSearchOverlay.isShowing()) return false;
+        if (mNavSettingsView != null && mNavSettingsView.isShowing()) return false;
+        return mPreviewHud != null && mPreviewHud.getVisibility() == View.VISIBLE;
+    }
+
+    private void ensurePreviewAutoStartRunning() {
+        if (!isPreviewAutoStartEligible() || mPreviewAutoStartFired || mPreviewAutoStartCancelled) return;
+        if (mPreviewAutoStartAtMs <= 0L) {
+            mPreviewAutoStartAtMs = SystemClock.uptimeMillis() + PREVIEW_AUTO_START_MS;
+            updatePreviewStartLabel(5);
+            mMain.removeCallbacks(mPreviewCountdownTick);
+            mMain.postDelayed(mPreviewCountdownTick, 200L);
+        }
+    }
+
+    private void cancelPreviewAutoStartByTouch() {
+        mPreviewAutoStartCancelled = true;
+        mPreviewAutoStartAtMs = 0L;
+        mMain.removeCallbacks(mPreviewCountdownTick);
+        updatePreviewStartLabel(0);
+    }
+
+    private void stopPreviewAutoStart(boolean resetFired) {
+        mMain.removeCallbacks(mPreviewCountdownTick);
+        mPreviewAutoStartAtMs = 0L;
+        if (resetFired) {
+            mPreviewAutoStartFired = false;
+            mPreviewAutoStartCancelled = false;
+            mPreviewShowAllRoutes = false;
+        }
+        updatePreviewStartLabel(0);
+    }
+
+    private void updatePreviewStartLabel(int sec) {
+        if (mPreviewStartText == null) return;
+        mPreviewStartText.setText(sec > 0 ? ("안내 시작 (" + sec + ")") : "안내 시작");
     }
 
     // LiveDisplayBridge.ExtListener

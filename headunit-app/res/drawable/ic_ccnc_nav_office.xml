@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Solid filled office building symbol with 2 horizontal windows and doorway cutout -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="M6.2,2.8 L17.8,2.8 Q19.0,2.8 19.0,4.0 L19.0,21.2 L5.0,21.2 L5.0,4.0 Q5.0,2.8 6.2,2.8 Z M7.6,6.0 L16.4,6.0 L16.4,8.6 L7.6,8.6 Z M7.6,10.9 L16.4,10.9 L16.4,13.5 L7.6,13.5 Z M10.1,16.2 L13.9,16.2 L13.9,21.2 L10.1,21.2 Z" />
+</vector>

@@ -17,6 +17,8 @@ public final class CcncSearchStore {
     private static final String PREFS = "ccnc_search_store";
     private static final String KEY_RECENTS = "recent_destinations";
     private static final String KEY_SAVED = "saved_places";
+    private static final String KEY_HOME_PLACE = "home_place";
+    private static final String KEY_OFFICE_PLACE = "office_place";
     private static final int MAX_RECENTS = 40;
     private static final int MAX_SAVED = 60;
 
@@ -160,12 +162,125 @@ public final class CcncSearchStore {
         return false;
     }
 
+    public static boolean samePlace(PlaceItem a, PlaceItem b) {
+        if (a == null || b == null) return false;
+        if (!a.id.isEmpty() && a.id.equals(b.id)) return true;
+        if (a.key().equals(b.key())) return true;
+        return !a.name.isEmpty() && a.name.equals(b.name);
+    }
+
+    public static boolean isSavedAnywhere(Context ctx, PlaceItem item) {
+        if (ctx == null || item == null || item.name.isEmpty()) return false;
+        if (isSaved(ctx, item)) return true;
+        return samePlace(getHome(ctx), item) || samePlace(getOffice(ctx), item);
+    }
+
     public static void removeRecent(Context ctx, PlaceItem item) {
         removeByKey(ctx, KEY_RECENTS, item);
     }
 
     public static void removeSaved(Context ctx, PlaceItem item) {
         removeByKey(ctx, KEY_SAVED, item);
+    }
+
+    public static void addSaved(Context ctx, PlaceItem item) {
+        if (ctx == null || item == null || item.name.isEmpty()) return;
+        List<PlaceItem> list = loadList(ctx, KEY_SAVED);
+        String k = item.key();
+        list.removeIf(p -> k.equals(p.key())
+                || (!item.hasCoords() && !p.hasCoords() && item.name.equals(p.name)));
+        list.add(0, new PlaceItem(item.id, item.name, item.address, item.category,
+                item.tel, item.lat, item.lng,
+                item.savedMs > 0L ? item.savedMs : System.currentTimeMillis()));
+        while (list.size() > MAX_SAVED) list.remove(list.size() - 1);
+        saveList(ctx, KEY_SAVED, list);
+    }
+
+    public static void updateSaved(Context ctx, PlaceItem original, PlaceItem updated) {
+        if (ctx == null || updated == null || updated.name.isEmpty()) return;
+        List<PlaceItem> list = loadList(ctx, KEY_SAVED);
+        String origKey = original != null ? original.key() : "";
+        String origName = original != null ? original.name : "";
+        String keepId = !updated.id.isEmpty() ? updated.id : (original != null ? original.id : "");
+        PlaceItem clean = new PlaceItem(keepId, updated.name, updated.address, updated.category,
+                updated.tel, updated.lat, updated.lng,
+                original != null && original.savedMs > 0L ? original.savedMs : System.currentTimeMillis());
+        int found = -1;
+        for (int i = 0; i < list.size(); i++) {
+            PlaceItem p = list.get(i);
+            if (!origKey.isEmpty() && origKey.equals(p.key())) {
+                found = i;
+                break;
+            }
+            if (found < 0 && !origName.isEmpty() && origName.equals(p.name)) {
+                found = i;
+            }
+        }
+        if (found >= 0) {
+            list.set(found, clean);
+        } else {
+            list.add(0, clean);
+            while (list.size() > MAX_SAVED) list.remove(list.size() - 1);
+        }
+        saveList(ctx, KEY_SAVED, list);
+
+        // Keep Home / Office quick slots in sync if this place was assigned to them
+        if (original != null) {
+            PlaceItem h = getHome(ctx);
+            if (h != null && (origKey.equals(h.key()) || origName.equals(h.name))) {
+                setHome(ctx, clean);
+            }
+            PlaceItem o = getOffice(ctx);
+            if (o != null && (origKey.equals(o.key()) || origName.equals(o.name))) {
+                setOffice(ctx, clean);
+            }
+        }
+    }
+
+    public static PlaceItem getHome(Context ctx) {
+        return loadSingle(ctx, KEY_HOME_PLACE);
+    }
+
+    public static void setHome(Context ctx, PlaceItem item) {
+        saveSingle(ctx, KEY_HOME_PLACE, item);
+    }
+
+    public static void clearHome(Context ctx) {
+        saveSingle(ctx, KEY_HOME_PLACE, null);
+    }
+
+    public static PlaceItem getOffice(Context ctx) {
+        return loadSingle(ctx, KEY_OFFICE_PLACE);
+    }
+
+    public static void setOffice(Context ctx, PlaceItem item) {
+        saveSingle(ctx, KEY_OFFICE_PLACE, item);
+    }
+
+    public static void clearOffice(Context ctx) {
+        saveSingle(ctx, KEY_OFFICE_PLACE, null);
+    }
+
+    private static PlaceItem loadSingle(Context ctx, String key) {
+        if (ctx == null) return null;
+        try {
+            String raw = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(key, "");
+            if (raw == null || raw.isEmpty()) return null;
+            return PlaceItem.fromJson(new JSONObject(raw));
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static void saveSingle(Context ctx, String key, PlaceItem item) {
+        if (ctx == null) return;
+        SharedPreferences.Editor ed = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit();
+        if (item == null || item.name.isEmpty()) {
+            ed.remove(key);
+        } else {
+            ed.putString(key, item.toJson().toString());
+        }
+        ed.apply();
     }
 
     private static void removeByKey(Context ctx, String key, PlaceItem target) {

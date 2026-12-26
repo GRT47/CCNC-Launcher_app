@@ -1,5 +1,6 @@
 package com.btbridge.headunit;
 
+import android.app.AlertDialog;
 import android.content.Context;
 import android.graphics.Color;
 import android.graphics.Canvas;
@@ -7,6 +8,7 @@ import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.StateListDrawable;
 import android.location.Address;
 import android.location.Geocoder;
 import android.location.Location;
@@ -20,6 +22,9 @@ import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.WindowManager;
+import android.widget.Button;
+import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -41,6 +46,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -107,6 +113,26 @@ public class CcncSearchOverlay extends FrameLayout {
     private final Host mHost;
     private final Handler mMain = new Handler(Looper.getMainLooper());
     private final ExecutorService mGeoExec = Executors.newSingleThreadExecutor();
+    private final AtomicInteger mSuggestGen = new AtomicInteger(0);
+    private Runnable mSuggestRunnable;
+    private String mLastSuggestQuery = "";
+    private final List<CcncSearchStore.PlaceItem> mLastGeoSuggestions = new ArrayList<>();
+    private boolean mGeoLoading = false;
+    private static final char[] CHOSUNG = {
+            'ㄱ', 'ㄲ', 'ㄴ', 'ㄷ', 'ㄸ', 'ㄹ', 'ㅁ', 'ㅂ', 'ㅃ',
+            'ㅅ', 'ㅆ', 'ㅇ', 'ㅈ', 'ㅉ', 'ㅊ', 'ㅋ', 'ㅌ', 'ㅍ', 'ㅎ'
+    };
+    private static final String[] COMMON_KEYWORDS = {
+            "주유소", "LPG충전소", "전기차 충전소", "주차장", "공영주차장",
+            "카페", "음식점", "맛집", "편의점", "마트", "대형마트",
+            "병원", "응급실", "약국", "은행", "세차장", "정비소", "타이어",
+            "패스트푸드", "휴게소", "기차역", "터미널", "공항", "백화점",
+            "호텔", "공원", "시청", "구청", "경찰서", "우체국", "학교",
+            "스타벅스", "투썸플레이스", "메가커피", "이디야", "컴포즈커피",
+            "맥도날드", "버거킹", "롯데리아", "올리브영", "다이소",
+            "이마트", "홈플러스", "롯데마트", "코스트코", "GS25", "CU", "세븐일레븐",
+            "현대모터스튜디오", "블루핸즈", "오토큐", "현대자동차", "기아"
+    };
     private final Typeface mLightTf;
     private final Typeface mMedTf;
     private final Map<String, String> mAddrCache = new LinkedHashMap<String, String>(64, 0.75f, true) {
@@ -162,9 +188,13 @@ public class CcncSearchOverlay extends FrameLayout {
     private TextView mResEmptyView;
 
     // Recent / Saved list views
+    private static final int ROLE_NONE = 0;
+    private static final int ROLE_HOME = 1;
+    private static final int ROLE_OFFICE = 2;
     private View mSavedRoot;
     private TextView mSavedTitleView;
     private TextView mSavedSortPill;
+    private TextView mSavedAddBtn;
     private LinearLayout mSavedTabsRow;
     private LinearLayout mSavedListBox;
     private boolean mSavedIsRecent = true;
@@ -290,9 +320,205 @@ public class CcncSearchOverlay extends FrameLayout {
     public void triggerDockToggleSave() {
         CcncSearchStore.PlaceItem it = getSelectedItem();
         if (it == null) return;
-        boolean saved = CcncSearchStore.toggleSaved(mCtx, it);
-        Toast.makeText(mCtx, saved ? "등록 지점에 저장했습니다." : "등록 지점에서 삭제했습니다.", Toast.LENGTH_SHORT).show();
-        mHost.onDockModeChanged(true, saved, true);
+        showSaveTargetDialog(it);
+    }
+
+    private void showSaveTargetDialog(final CcncSearchStore.PlaceItem item) {
+        final CcncSearchStore.PlaceItem curHome = CcncSearchStore.getHome(mCtx);
+        final CcncSearchStore.PlaceItem curOffice = CcncSearchStore.getOffice(mCtx);
+        final boolean isHome = CcncSearchStore.samePlace(curHome, item);
+        final boolean isOffice = CcncSearchStore.samePlace(curOffice, item);
+        final boolean isFav = CcncSearchStore.isSaved(mCtx, item);
+
+        LinearLayout box = new LinearLayout(mCtx);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setBackground(roundBox(0xFF1E252F, dp(14), 0x33FFFFFF));
+        box.setPadding(dp(18), dp(14), dp(18), dp(14));
+
+        TextView title = new TextView(mCtx);
+        title.setText("위치 저장");
+        title.setTextColor(0xFFF1F5F8);
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f);
+        title.setTypeface(mMedTf);
+        box.addView(title, matchWrap());
+
+        TextView placeName = new TextView(mCtx);
+        placeName.setText(item.name);
+        placeName.setTextColor(0xFF56C9EE);
+        placeName.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+        placeName.setTypeface(mMedTf);
+        placeName.setSingleLine(true);
+        placeName.setEllipsize(TextUtils.TruncateAt.END);
+        LinearLayout.LayoutParams pnLp = matchWrap();
+        pnLp.topMargin = dp(6);
+        box.addView(placeName, pnLp);
+
+        if (!item.address.isEmpty()) {
+            TextView placeAddr = new TextView(mCtx);
+            placeAddr.setText(item.address);
+            placeAddr.setTextColor(0xFF99A5B2);
+            placeAddr.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
+            placeAddr.setSingleLine(true);
+            placeAddr.setEllipsize(TextUtils.TruncateAt.END);
+            LinearLayout.LayoutParams paLp = matchWrap();
+            paLp.topMargin = dp(1);
+            box.addView(placeAddr, paLp);
+        }
+
+        final AlertDialog dlg = new AlertDialog.Builder(mCtx).setView(box).create();
+
+        // 1) 우리집
+        String homeSub = isHome ? "이미 우리집으로 지정됨 · 탭하면 해제"
+                : (curHome != null ? ("현재: " + curHome.name + " · 탭하면 변경") : "홈 화면 [우리집] 버튼에 연결");
+        View homeCard = makeSaveChoiceCard(
+                R.drawable.ic_ccnc_nav_home, "우리집", homeSub,
+                isHome ? "해제" : (curHome != null ? "변경" : "지정"),
+                isHome, false,
+                () -> {
+                    if (isHome) {
+                        CcncSearchStore.clearHome(mCtx);
+                        Toast.makeText(mCtx, "우리집 지정을 해제했습니다.", Toast.LENGTH_SHORT).show();
+                    } else {
+                        CcncSearchStore.PlaceItem p = new CcncSearchStore.PlaceItem(
+                                item.id, item.name, item.address,
+                                item.category.isEmpty() ? "집" : item.category,
+                                item.tel, item.lat, item.lng, System.currentTimeMillis());
+                        CcncSearchStore.setHome(mCtx, p);
+                        Toast.makeText(mCtx, "우리집으로 지정했습니다: " + item.name, Toast.LENGTH_SHORT).show();
+                    }
+                    mHost.onDockModeChanged(true, CcncSearchStore.isSavedAnywhere(mCtx, item), true);
+                    dlg.dismiss();
+                });
+        LinearLayout.LayoutParams hcLp = matchWrap();
+        hcLp.topMargin = dp(12);
+        box.addView(homeCard, hcLp);
+
+        // 2) 사무실
+        String officeSub = isOffice ? "이미 사무실로 지정됨 · 탭하면 해제"
+                : (curOffice != null ? ("현재: " + curOffice.name + " · 탭하면 변경") : "홈 화면 [사무실] 버튼에 연결");
+        View officeCard = makeSaveChoiceCard(
+                R.drawable.ic_ccnc_nav_office, "사무실", officeSub,
+                isOffice ? "해제" : (curOffice != null ? "변경" : "지정"),
+                isOffice, false,
+                () -> {
+                    if (isOffice) {
+                        CcncSearchStore.clearOffice(mCtx);
+                        Toast.makeText(mCtx, "사무실 지정을 해제했습니다.", Toast.LENGTH_SHORT).show();
+                    } else {
+                        CcncSearchStore.PlaceItem p = new CcncSearchStore.PlaceItem(
+                                item.id, item.name, item.address,
+                                item.category.isEmpty() ? "사무실" : item.category,
+                                item.tel, item.lat, item.lng, System.currentTimeMillis());
+                        CcncSearchStore.setOffice(mCtx, p);
+                        Toast.makeText(mCtx, "사무실로 지정했습니다: " + item.name, Toast.LENGTH_SHORT).show();
+                    }
+                    mHost.onDockModeChanged(true, CcncSearchStore.isSavedAnywhere(mCtx, item), true);
+                    dlg.dismiss();
+                });
+        LinearLayout.LayoutParams ocLp = matchWrap();
+        ocLp.topMargin = dp(8);
+        box.addView(officeCard, ocLp);
+
+        // 3) 즐겨찾기 (등록 지점)
+        String favSub = isFav ? "이미 즐겨찾기에 저장됨 · 탭하면 삭제" : "등록 지점 즐겨찾기 목록에 저장";
+        View favCard = makeSaveChoiceCard(
+                R.drawable.ic_ccnc_home, "즐겨찾기", favSub,
+                isFav ? "삭제" : "저장",
+                isFav, true,
+                () -> {
+                    boolean added = CcncSearchStore.toggleSaved(mCtx, item);
+                    Toast.makeText(mCtx, added ? "즐겨찾기에 저장했습니다." : "즐겨찾기에서 삭제했습니다.",
+                            Toast.LENGTH_SHORT).show();
+                    mHost.onDockModeChanged(true, CcncSearchStore.isSavedAnywhere(mCtx, item), true);
+                    dlg.dismiss();
+                });
+        LinearLayout.LayoutParams fcLp = matchWrap();
+        fcLp.topMargin = dp(8);
+        box.addView(favCard, fcLp);
+
+        Button closeBtn = makeDialogBtn("닫기", 0xFF232B34, 0xFF9EB0C2, 0x26FFFFFF);
+        closeBtn.setOnClickListener(v -> dlg.dismiss());
+        LinearLayout.LayoutParams cbLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(36));
+        cbLp.topMargin = dp(12);
+        box.addView(closeBtn, cbLp);
+
+        dlg.show();
+        if (dlg.getWindow() != null) {
+            dlg.getWindow().setBackgroundDrawableResource(android.R.color.transparent);
+            int maxW = Math.max(dp(320), mCtx.getResources().getDisplayMetrics().widthPixels - dp(40));
+            dlg.getWindow().setLayout(Math.min(dp(460), maxW), ViewGroup.LayoutParams.WRAP_CONTENT);
+        }
+    }
+
+    private View makeSaveChoiceCard(int iconRes, String label, String sub, String actionText,
+                                    boolean active, boolean isFavAccent, Runnable onClick) {
+        LinearLayout row = new LinearLayout(mCtx);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(14), dp(10), dp(12), dp(10));
+
+        int bg = active ? 0xFF102A20 : 0xFF141B23;
+        int stroke = active ? 0xFF2A8A62 : 0x22FFFFFF;
+        GradientDrawable norm = roundBox(bg, dp(10), stroke);
+        GradientDrawable press = roundBox(0xFF1E3240, dp(10), 0xFF32AFDC);
+        StateListDrawable sld = new StateListDrawable();
+        sld.addState(new int[]{android.R.attr.state_pressed}, press);
+        sld.addState(new int[]{}, norm);
+        row.setBackground(sld);
+        row.setClickable(true);
+        row.setFocusable(true);
+        row.setOnClickListener(v -> {
+            TouchBeep.play(mCtx);
+            onClick.run();
+        });
+
+        FrameLayout icWrap = new FrameLayout(mCtx);
+        icWrap.setBackground(roundBox(
+                active ? 0xFF174533 : (isFavAccent ? 0xFF142B35 : 0xFF212B36),
+                dp(18), Color.TRANSPARENT));
+        ImageView iv = new ImageView(mCtx);
+        iv.setImageResource(iconRes);
+        iv.setColorFilter(active ? 0xFF69E2AF : (isFavAccent ? 0xFF56C9EE : 0xFFE6EDF3));
+        icWrap.addView(iv, new FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER));
+        LinearLayout.LayoutParams iwLp = new LinearLayout.LayoutParams(dp(36), dp(36));
+        iwLp.rightMargin = dp(12);
+        row.addView(icWrap, iwLp);
+
+        LinearLayout tx = new LinearLayout(mCtx);
+        tx.setOrientation(LinearLayout.VERTICAL);
+        TextView nm = new TextView(mCtx);
+        nm.setText(label);
+        nm.setTextColor(active ? 0xFF7CE8B9 : 0xFFF1F5F8);
+        nm.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+        nm.setTypeface(mMedTf);
+        tx.addView(nm, matchWrap());
+
+        TextView sb = new TextView(mCtx);
+        sb.setText(sub);
+        sb.setTextColor(0xFF99A5B2);
+        sb.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
+        sb.setSingleLine(true);
+        sb.setEllipsize(TextUtils.TruncateAt.END);
+        LinearLayout.LayoutParams sbLp = matchWrap();
+        sbLp.topMargin = dp(1);
+        tx.addView(sb, sbLp);
+        row.addView(tx, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView pill = new TextView(mCtx);
+        pill.setText(actionText);
+        pill.setTextColor(active ? 0xFFFF9A9A : 0xFF56C9EE);
+        pill.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        pill.setTypeface(mMedTf);
+        pill.setPadding(dp(10), dp(5), dp(10), dp(5));
+        pill.setBackground(roundBox(
+                active ? 0xFF3A1A1E : 0xFF142B35,
+                dp(6),
+                active ? 0xFFCF5858 : 0xFF32AFDC));
+        LinearLayout.LayoutParams pLp = wrap();
+        pLp.leftMargin = dp(10);
+        row.addView(pill, pLp);
+
+        return row;
     }
 
     public void triggerDockSearchAround() {
@@ -351,6 +577,10 @@ public class CcncSearchOverlay extends FrameLayout {
     }
 
     public void destroy() {
+        if (mSuggestRunnable != null) {
+            mMain.removeCallbacks(mSuggestRunnable);
+            mSuggestRunnable = null;
+        }
         mGeoExec.shutdownNow();
     }
 
@@ -363,7 +593,7 @@ public class CcncSearchOverlay extends FrameLayout {
         mSavedRoot.setVisibility((mode == MODE_RECENT || mode == MODE_SAVED) ? VISIBLE : GONE);
 
         CcncSearchStore.PlaceItem sel = getSelectedItem();
-        boolean isSaved = sel != null && CcncSearchStore.isSaved(mCtx, sel);
+        boolean isSaved = sel != null && CcncSearchStore.isSavedAnywhere(mCtx, sel);
         mHost.onDockModeChanged(mode == MODE_RESULTS, isSaved, sel != null);
     }
 
@@ -563,47 +793,413 @@ public class CcncSearchOverlay extends FrameLayout {
 
     private void rebuildGuideOrMatches(String query) {
         if (mGuideBody == null) return;
-        mGuideBody.removeAllViews();
-        String q = query != null ? query.trim().toLowerCase(Locale.KOREA) : "";
-        if (!q.isEmpty()) {
-            List<CcncSearchStore.PlaceItem> matches = new ArrayList<>();
-            for (CcncSearchStore.PlaceItem p : CcncSearchStore.getSaved(mCtx)) {
-                if (p.name.toLowerCase(Locale.KOREA).contains(q) || p.address.toLowerCase(Locale.KOREA).contains(q)) {
-                    matches.add(p);
-                }
-            }
-            for (CcncSearchStore.PlaceItem p : CcncSearchStore.getRecents(mCtx)) {
-                if (p.name.toLowerCase(Locale.KOREA).contains(q)) {
-                    matches.add(p);
-                }
-            }
-            if (!matches.isEmpty()) {
-                TextView hdr = new TextView(mCtx);
-                hdr.setText("저장 · 최근 일치");
-                hdr.setTextColor(0xFF40A4BC);
-                hdr.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
-                hdr.setTypeface(mMedTf);
-                mGuideBody.addView(hdr, matchWrap());
-                for (int i = 0; i < Math.min(5, matches.size()); i++) {
-                    final CcncSearchStore.PlaceItem item = matches.get(i);
-                    TextView tv = new TextView(mCtx);
-                    tv.setText(item.name);
-                    tv.setTextColor(0xFFF0F4F8);
-                    tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
-                    tv.setPadding(0, dp(10), 0, dp(10));
-                    tv.setOnClickListener(v -> {
-                        TouchBeep.play(mCtx);
-                        hide();
-                        mHost.onSetDestination(item);
-                    });
-                    mGuideBody.addView(tv, matchWrap());
-                }
-                return;
+        String raw = query != null ? query.trim() : "";
+        if (mSuggestRunnable != null) {
+            mMain.removeCallbacks(mSuggestRunnable);
+            mSuggestRunnable = null;
+        }
+
+        if (raw.isEmpty()) {
+            mSuggestGen.incrementAndGet();
+            mLastSuggestQuery = "";
+            mLastGeoSuggestions.clear();
+            mGeoLoading = false;
+            mGuideBody.setPadding(dp(18), dp(18), dp(18), dp(14));
+            mGuideBody.removeAllViews();
+            addGuideItem("1. 명칭/상호 검색", "현대자동차/ㅎㄷㅈㄷㅊ");
+            addGuideItem("2. 도로명/지번 주소", "원효로 74/원효로4가 114-38");
+            addGuideItem("3. 전화번호", "0212345678/12345678");
+            return;
+        }
+
+        if (!raw.equals(mLastSuggestQuery)) {
+            mLastSuggestQuery = raw;
+            mLastGeoSuggestions.clear();
+            final int gen = mSuggestGen.incrementAndGet();
+            if (Geocoder.isPresent() && raw.length() >= 2 && !isPureChosung(raw)) {
+                mGeoLoading = true;
+                final String qForGeo = raw;
+                mSuggestRunnable = () -> fetchOnlineAddressSuggestions(qForGeo, gen);
+                mMain.postDelayed(mSuggestRunnable, 260L);
+            } else {
+                mGeoLoading = false;
             }
         }
-        addGuideItem("1. 명칭/상호 검색", "현대자동차/ㅎㄷㅈㄷㅊ");
-        addGuideItem("2. 도로명/지번 주소", "원효로 74/원효로4가 114-38");
-        addGuideItem("3. 전화번호", "0212345678/12345678");
+        renderSuggestionPanel(raw);
+    }
+
+    private void fetchOnlineAddressSuggestions(final String q, final int gen) {
+        mGeoExec.execute(() -> {
+            List<CcncSearchStore.PlaceItem> found = new ArrayList<>();
+            try {
+                Geocoder geo = new Geocoder(mCtx, Locale.KOREA);
+                // Biased to South Korea bounding box
+                List<Address> list = geo.getFromLocationName(q, 6, 33.0, 124.5, 38.7, 131.9);
+                if (list == null || list.isEmpty()) {
+                    list = geo.getFromLocationName(q, 5);
+                }
+                if (list != null) {
+                    Location cur = mHost.getCurrentLocation();
+                    List<String> seen = new ArrayList<>();
+                    for (Address a : list) {
+                        if (a == null) continue;
+                        double lat = a.getLatitude();
+                        double lng = a.getLongitude();
+                        if (lat < 32.5 || lat > 39.0 || lng < 124.0 || lng > 132.5) continue;
+                        String addr = a.getAddressLine(0);
+                        if (addr == null) addr = "";
+                        addr = addr.replaceFirst("^대한민국\\s*", "").trim();
+                        String feature = a.getFeatureName();
+                        if (feature == null) feature = "";
+                        feature = feature.trim();
+                        String title;
+                        if (!feature.isEmpty() && !feature.matches("^\\d+(-\\d+)?$") && !addr.equals(feature)) {
+                            title = feature;
+                        } else if (!addr.isEmpty()) {
+                            title = addr;
+                        } else {
+                            continue;
+                        }
+                        String dedup = title + "|" + addr;
+                        if (seen.contains(dedup)) continue;
+                        seen.add(dedup);
+                        found.add(new CcncSearchStore.PlaceItem(
+                                "geo:" + String.format(Locale.US, "%.4f,%.4f", lat, lng),
+                                title, title.equals(addr) ? "" : addr,
+                                "주소 추천", "", lat, lng, System.currentTimeMillis()));
+                    }
+                    if (cur != null && found.size() > 1) {
+                        final double clat = cur.getLatitude();
+                        final double clng = cur.getLongitude();
+                        Collections.sort(found, (p1, p2) -> Float.compare(
+                                calcDistMeters(clat, clng, p1.lat, p1.lng),
+                                calcDistMeters(clat, clng, p2.lat, p2.lng)));
+                    }
+                }
+            } catch (Throwable ignored) {}
+
+            mMain.post(() -> {
+                if (gen != mSuggestGen.get() || !isShowing() || mMode != MODE_INPUT) return;
+                mGeoLoading = false;
+                mLastGeoSuggestions.clear();
+                mLastGeoSuggestions.addAll(found);
+                renderSuggestionPanel(mLastSuggestQuery);
+            });
+        });
+    }
+
+    private void renderSuggestionPanel(final String raw) {
+        if (mGuideBody == null) return;
+        mGuideBody.setPadding(dp(12), dp(10), dp(12), dp(10));
+        mGuideBody.removeAllViews();
+
+        String qLower = raw.toLowerCase(Locale.KOREA);
+        String qCho = extractChosung(qLower);
+        boolean choMode = isPureChosung(raw);
+        Location cur = mHost.getCurrentLocation();
+
+        // 1) Collect local matches (Home / Office / Saved / Recents) with chosung support
+        List<CcncSearchStore.PlaceItem> localPlaces = new ArrayList<>();
+        List<Integer> localIcons = new ArrayList<>();
+        List<String> localBadges = new ArrayList<>();
+        List<String> seenKeys = new ArrayList<>();
+
+        CcncSearchStore.PlaceItem home = CcncSearchStore.getHome(mCtx);
+        if (home != null && matchesPlace(home, qLower, qCho, choMode, "우리집")) {
+            localPlaces.add(home);
+            localIcons.add(R.drawable.ic_ccnc_nav_home);
+            localBadges.add("우리집");
+            seenKeys.add(home.key());
+        }
+        CcncSearchStore.PlaceItem office = CcncSearchStore.getOffice(mCtx);
+        if (office != null && !seenKeys.contains(office.key())
+                && matchesPlace(office, qLower, qCho, choMode, "사무실")) {
+            localPlaces.add(office);
+            localIcons.add(R.drawable.ic_ccnc_nav_office);
+            localBadges.add("사무실");
+            seenKeys.add(office.key());
+        }
+        for (CcncSearchStore.PlaceItem p : CcncSearchStore.getSaved(mCtx)) {
+            if (localPlaces.size() >= 5) break;
+            if (!seenKeys.contains(p.key()) && matchesPlace(p, qLower, qCho, choMode, "")) {
+                localPlaces.add(p);
+                localIcons.add(R.drawable.ic_ccnc_home);
+                localBadges.add("즐겨찾기");
+                seenKeys.add(p.key());
+            }
+        }
+        for (CcncSearchStore.PlaceItem p : CcncSearchStore.getRecents(mCtx)) {
+            if (localPlaces.size() >= 5) break;
+            if (!seenKeys.contains(p.key()) && matchesPlace(p, qLower, qCho, choMode, "")) {
+                localPlaces.add(p);
+                localIcons.add(R.drawable.ic_ccnc_flag);
+                localBadges.add("최근");
+                seenKeys.add(p.key());
+            }
+        }
+
+        // 2) Match common Korean navigation keywords (substring + chosung)
+        List<String> kwMatches = new ArrayList<>();
+        for (String kw : COMMON_KEYWORDS) {
+            if (kwMatches.size() >= 4) break;
+            String kwLow = kw.toLowerCase(Locale.KOREA);
+            if (kwLow.contains(qLower) || (choMode && extractChosung(kwLow).contains(qCho))) {
+                kwMatches.add(kw);
+            }
+        }
+
+        // Direct search action header pill at top
+        LinearLayout searchNow = new LinearLayout(mCtx);
+        searchNow.setOrientation(LinearLayout.HORIZONTAL);
+        searchNow.setGravity(Gravity.CENTER_VERTICAL);
+        searchNow.setPadding(dp(10), dp(8), dp(10), dp(8));
+        searchNow.setBackground(roundBox(0xFF142B35, dp(6), 0x6632AFDC));
+        ImageView sIv = new ImageView(mCtx);
+        sIv.setImageResource(R.drawable.ic_ccnc_search);
+        sIv.setColorFilter(0xFF56C9EE);
+        searchNow.addView(sIv, new LinearLayout.LayoutParams(dp(14), dp(14)));
+        TextView sTv = new TextView(mCtx);
+        sTv.setText("\"" + raw + "\" 전체 검색");
+        sTv.setTextColor(0xFF7FD2EE);
+        sTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        sTv.setTypeface(mMedTf);
+        sTv.setSingleLine(true);
+        sTv.setEllipsize(TextUtils.TruncateAt.END);
+        LinearLayout.LayoutParams stLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        stLp.leftMargin = dp(8);
+        searchNow.addView(sTv, stLp);
+        searchNow.setOnClickListener(v -> {
+            TouchBeep.play(mCtx);
+            executeQuery(raw, false);
+        });
+        LinearLayout.LayoutParams snLp = matchWrap();
+        snLp.bottomMargin = dp(8);
+        mGuideBody.addView(searchNow, snLp);
+
+        // Render Recommended Keywords section
+        if (!kwMatches.isEmpty()) {
+            addSuggestSectionHeader("추천 검색어");
+            for (final String kw : kwMatches) {
+                LinearLayout row = new LinearLayout(mCtx);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                row.setGravity(Gravity.CENTER_VERTICAL);
+                row.setPadding(dp(6), dp(7), dp(6), dp(7));
+                row.setOnClickListener(v -> {
+                    TouchBeep.play(mCtx);
+                    if (mKeyboard != null) mKeyboard.setText(kw);
+                    executeQuery(kw, false);
+                });
+                ImageView iv = new ImageView(mCtx);
+                iv.setImageResource(R.drawable.ic_ccnc_search);
+                iv.setColorFilter(0xFF8FA3B5);
+                row.addView(iv, new LinearLayout.LayoutParams(dp(14), dp(14)));
+                TextView tv = new TextView(mCtx);
+                tv.setText(highlightQuery(kw, raw, choMode));
+                tv.setTextColor(0xFFEAF0F6);
+                tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+                tv.setSingleLine(true);
+                tv.setEllipsize(TextUtils.TruncateAt.END);
+                LinearLayout.LayoutParams tvLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+                tvLp.leftMargin = dp(9);
+                row.addView(tv, tvLp);
+                TextView go = new TextView(mCtx);
+                go.setText("검색");
+                go.setTextColor(0xFF7D93A6);
+                go.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
+                row.addView(go, wrap());
+                mGuideBody.addView(row, matchWrap());
+                addSuggestDivider();
+            }
+        }
+
+        // Render Local Saved / Recent / Home / Office section
+        if (!localPlaces.isEmpty()) {
+            addSuggestSectionHeader("저장 · 최근 일치");
+            for (int i = 0; i < localPlaces.size(); i++) {
+                final CcncSearchStore.PlaceItem item = localPlaces.get(i);
+                addSuggestPlaceRow(item, localIcons.get(i), localBadges.get(i), raw, choMode, cur, true);
+            }
+        }
+
+        // Render Live Online Address Suggestions (Geocoder)
+        if (mGeoLoading) {
+            addSuggestSectionHeader("실시간 주소 추천");
+            TextView loading = new TextView(mCtx);
+            loading.setText("추천 주소를 찾는 중...");
+            loading.setTextColor(0xFF7F93A6);
+            loading.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+            loading.setPadding(dp(6), dp(8), dp(6), dp(8));
+            mGuideBody.addView(loading, matchWrap());
+        } else if (!mLastGeoSuggestions.isEmpty()) {
+            addSuggestSectionHeader("추천 주소 · 장소");
+            for (int i = 0; i < Math.min(5, mLastGeoSuggestions.size()); i++) {
+                final CcncSearchStore.PlaceItem item = mLastGeoSuggestions.get(i);
+                addSuggestPlaceRow(item, R.drawable.ic_ccnc_locate, "주소", raw, choMode, cur, false);
+            }
+        } else if (kwMatches.isEmpty() && localPlaces.isEmpty()) {
+            TextView empty = new TextView(mCtx);
+            empty.setText(choMode
+                    ? "초성 일치 항목이 없습니다.\n위 [전체 검색]을 눌러 네이버지도에서 찾으세요."
+                    : "일치하는 추천이 없습니다.\n위 [전체 검색]을 눌러 네이버지도에서 찾으세요.");
+            empty.setTextColor(0xFF7D8A99);
+            empty.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+            empty.setPadding(dp(6), dp(12), dp(6), dp(12));
+            mGuideBody.addView(empty, matchWrap());
+        }
+    }
+
+    private void addSuggestSectionHeader(String text) {
+        TextView hdr = new TextView(mCtx);
+        hdr.setText(text);
+        hdr.setTextColor(0xFF40B4DA);
+        hdr.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
+        hdr.setTypeface(mMedTf);
+        hdr.setPadding(dp(4), dp(7), dp(4), dp(3));
+        mGuideBody.addView(hdr, matchWrap());
+    }
+
+    private void addSuggestPlaceRow(final CcncSearchStore.PlaceItem item, int iconRes,
+                                    String badge, String raw, boolean choMode,
+                                    Location cur, boolean isLocal) {
+        LinearLayout row = new LinearLayout(mCtx);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(6), dp(7), dp(4), dp(7));
+        row.setOnClickListener(v -> {
+            TouchBeep.play(mCtx);
+            if (isLocal || item.hasCoords()) {
+                CcncSearchStore.addRecent(mCtx, item);
+                hide();
+                mHost.onSetDestination(item);
+            } else {
+                if (mKeyboard != null) mKeyboard.setText(item.name);
+                executeQuery(item.name, false);
+            }
+        });
+
+        ImageView iv = new ImageView(mCtx);
+        iv.setImageResource(iconRes);
+        iv.setColorFilter(("우리집".equals(badge) || "사무실".equals(badge)) ? 0xFF56D4A0 : 0xFF40B4DA);
+        row.addView(iv, new LinearLayout.LayoutParams(dp(15), dp(15)));
+
+        LinearLayout col = new LinearLayout(mCtx);
+        col.setOrientation(LinearLayout.VERTICAL);
+        TextView nm = new TextView(mCtx);
+        nm.setText(highlightQuery(item.name, raw, choMode));
+        nm.setTextColor(0xFFF0F4F8);
+        nm.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+        nm.setSingleLine(true);
+        nm.setEllipsize(TextUtils.TruncateAt.END);
+        col.addView(nm, matchWrap());
+
+        String sub = item.address;
+        if (cur != null && item.hasCoords()) {
+            String dist = formatDist(calcDistMeters(cur.getLatitude(), cur.getLongitude(), item.lat, item.lng));
+            sub = sub.isEmpty() ? dist : (dist + " · " + sub);
+        }
+        if (!sub.isEmpty()) {
+            TextView ad = new TextView(mCtx);
+            ad.setText(sub);
+            ad.setTextColor(0xFF8C9BA9);
+            ad.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
+            ad.setSingleLine(true);
+            ad.setEllipsize(TextUtils.TruncateAt.END);
+            col.addView(ad, matchWrap());
+        }
+        LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        cLp.leftMargin = dp(8);
+        cLp.rightMargin = dp(6);
+        row.addView(col, cLp);
+
+        TextView bTv = new TextView(mCtx);
+        bTv.setText(badge);
+        bTv.setTextColor(("우리집".equals(badge) || "사무실".equals(badge)) ? 0xFF69E2AF : 0xFF9CB0C2);
+        bTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f);
+        bTv.setPadding(dp(6), dp(2), dp(6), dp(2));
+        bTv.setBackground(roundBox(
+                ("우리집".equals(badge) || "사무실".equals(badge)) ? 0xFF102A20 : 0xFF202B36,
+                dp(4), 0x1EFFFFFF));
+        row.addView(bTv, wrap());
+
+        mGuideBody.addView(row, matchWrap());
+        addSuggestDivider();
+    }
+
+    private void addSuggestDivider() {
+        View d = new View(mCtx);
+        d.setBackgroundColor(0x14FFFFFF);
+        mGuideBody.addView(d, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)));
+    }
+
+    private static boolean matchesPlace(CcncSearchStore.PlaceItem p, String qLower, String qCho,
+                                        boolean choMode, String extraAlias) {
+        if (p == null) return false;
+        String n = p.name.toLowerCase(Locale.KOREA);
+        String a = p.address.toLowerCase(Locale.KOREA);
+        String c = p.category.toLowerCase(Locale.KOREA);
+        String e = extraAlias.toLowerCase(Locale.KOREA);
+        if (n.contains(qLower) || a.contains(qLower) || c.contains(qLower) || (!e.isEmpty() && e.contains(qLower))) {
+            return true;
+        }
+        if (choMode && !qCho.isEmpty()) {
+            return extractChosung(n).contains(qCho)
+                    || extractChosung(a).contains(qCho)
+                    || (!e.isEmpty() && extractChosung(e).contains(qCho));
+        }
+        return false;
+    }
+
+    private static boolean isPureChosung(String s) {
+        if (s == null || s.isEmpty()) return false;
+        boolean hasCho = false;
+        for (int i = 0; i < s.length(); i++) {
+            char ch = s.charAt(i);
+            if (ch == ' ') continue;
+            if (ch >= 0x3131 && ch <= 0x314E) hasCho = true;
+            else return false;
+        }
+        return hasCho;
+    }
+
+    private static String extractChosung(String s) {
+        if (s == null || s.isEmpty()) return "";
+        StringBuilder sb = new StringBuilder(s.length());
+        for (int i = 0; i < s.length(); i++) {
+            char ch = s.charAt(i);
+            if (ch >= 0xAC00 && ch <= 0xD7A3) {
+                sb.append(CHOSUNG[(ch - 0xAC00) / 588]);
+            } else {
+                sb.append(ch);
+            }
+        }
+        return sb.toString();
+    }
+
+    private static CharSequence highlightQuery(String text, String rawQuery, boolean choMode) {
+        if (text == null || text.isEmpty() || rawQuery == null || rawQuery.isEmpty()) return text;
+        int start = -1;
+        int end = -1;
+        String tLow = text.toLowerCase(Locale.KOREA);
+        String qLow = rawQuery.toLowerCase(Locale.KOREA);
+        int idx = tLow.indexOf(qLow);
+        if (idx >= 0) {
+            start = idx;
+            end = idx + qLow.length();
+        } else if (choMode) {
+            String tCho = extractChosung(tLow);
+            String qCho = extractChosung(qLow);
+            int cIdx = tCho.indexOf(qCho);
+            if (cIdx >= 0) {
+                start = cIdx;
+                end = Math.min(text.length(), cIdx + qCho.length());
+            }
+        }
+        if (start >= 0 && end > start) {
+            SpannableString ss = new SpannableString(text);
+            ss.setSpan(new ForegroundColorSpan(0xFF56C9EE), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            return ss;
+        }
+        return text;
     }
 
     private void addGuideItem(String title, String example) {
@@ -1113,7 +1709,7 @@ public class CcncSearchOverlay extends FrameLayout {
         }
 
         CcncSearchStore.PlaceItem selItem = getSelectedItem();
-        mHost.onDockModeChanged(true, selItem != null && CcncSearchStore.isSaved(mCtx, selItem), selItem != null);
+        mHost.onDockModeChanged(true, selItem != null && CcncSearchStore.isSavedAnywhere(mCtx, selItem), selItem != null);
     }
 
     // =========================================================================
@@ -1159,6 +1755,20 @@ public class CcncSearchOverlay extends FrameLayout {
         mSavedSortPill.setPadding(dp(10), dp(4), dp(10), dp(4));
         mSavedSortPill.setBackground(roundBox(0xFF2B3946, dp(4), 0x2EFFFFFF));
         hdr.addView(mSavedSortPill, wrap());
+
+        mSavedAddBtn = new TextView(mCtx);
+        mSavedAddBtn.setText("+ 지점 추가");
+        mSavedAddBtn.setTextColor(0xFF56C9EE);
+        mSavedAddBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        mSavedAddBtn.setTypeface(mMedTf);
+        mSavedAddBtn.setPadding(dp(11), dp(5), dp(11), dp(5));
+        mSavedAddBtn.setBackground(roundBox(0xFF142B35, dp(5), 0xFF32AFDC));
+        mSavedAddBtn.setVisibility(GONE);
+        mSavedAddBtn.setOnClickListener(v -> {
+            TouchBeep.play(mCtx);
+            showSavedEditorDialog(null, ROLE_NONE);
+        });
+        hdr.addView(mSavedAddBtn, wrap());
         panel.addView(hdr, matchWrap());
 
         mSavedTabsRow = new LinearLayout(mCtx);
@@ -1195,14 +1805,17 @@ public class CcncSearchOverlay extends FrameLayout {
     }
 
     private void populateSavedOrRecent(boolean isRecent) {
+        if (mSavedIsRecent != isRecent) {
+            mSavedTabIdx = isRecent ? 1 : 0;
+        }
         mSavedIsRecent = isRecent;
-        mSavedTabIdx = isRecent ? 1 : 0;
         mSavedTitleView.setText(isRecent ? "최근 목적지" : "등록 지점");
         if (mSavedSortPill != null) mSavedSortPill.setVisibility(isRecent ? VISIBLE : GONE);
+        if (mSavedAddBtn != null) mSavedAddBtn.setVisibility(isRecent ? GONE : VISIBLE);
         if (mSavedTabsRow != null) {
             mSavedTabsRow.removeAllViews();
             String[] tabs = isRecent ? new String[]{"자주 가는 위치", "목적지", "검색지"}
-                    : new String[]{"즐겨찾기", "등록지점"};
+                    : new String[]{"전체 등록지점", "집 · 사무실"};
             for (int i = 0; i < tabs.length; i++) {
                 final int ti = i;
                 boolean on = (i == mSavedTabIdx);
@@ -1223,17 +1836,58 @@ public class CcncSearchOverlay extends FrameLayout {
                 tab.setOnClickListener(v -> {
                     TouchBeep.play(mCtx);
                     mSavedTabIdx = ti;
-                    Toast.makeText(mCtx, tabs[ti] + " 항목을 표시합니다", Toast.LENGTH_SHORT).show();
+                    if (!isRecent) {
+                        populateSavedOrRecent(false);
+                    } else {
+                        Toast.makeText(mCtx, tabs[ti] + " 항목을 표시합니다", Toast.LENGTH_SHORT).show();
+                    }
                 });
                 mSavedTabsRow.addView(tab, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
             }
         }
         mSavedListBox.removeAllViews();
-        List<CcncSearchStore.PlaceItem> items = isRecent
-                ? CcncSearchStore.getRecents(mCtx) : CcncSearchStore.getSaved(mCtx);
+        Location cur = mHost.getCurrentLocation();
+
+        if (!isRecent) {
+            // Quick Home / Office slots at top of Saved Places
+            addQuickRoleRow(ROLE_HOME, CcncSearchStore.getHome(mCtx), cur);
+            addQuickRoleRow(ROLE_OFFICE, CcncSearchStore.getOffice(mCtx), cur);
+            if (mSavedTabIdx == 1) {
+                return;
+            }
+            List<CcncSearchStore.PlaceItem> savedItems = CcncSearchStore.getSaved(mCtx);
+            TextView sec = new TextView(mCtx);
+            sec.setText("저장한 지점 (" + savedItems.size() + ")");
+            sec.setTextColor(0xFF8FA3B5);
+            sec.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
+            sec.setTypeface(mMedTf);
+            sec.setBackgroundColor(0xFF19242E);
+            sec.setPadding(dp(14), dp(6), dp(14), dp(6));
+            mSavedListBox.addView(sec, matchWrap());
+            if (savedItems.isEmpty()) {
+                TextView emp = new TextView(mCtx);
+                emp.setText("저장된 지점이 없습니다.\n우측 상단 [+ 지점 추가] 또는 검색 결과의 [위치 저장]으로 추가하세요.");
+                emp.setTextColor(0xFF8E9EAE);
+                emp.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+                emp.setGravity(Gravity.CENTER);
+                emp.setPadding(dp(20), dp(26), dp(20), dp(26));
+                emp.setOnClickListener(v -> {
+                    TouchBeep.play(mCtx);
+                    showSavedEditorDialog(null, ROLE_NONE);
+                });
+                mSavedListBox.addView(emp, matchWrap());
+                return;
+            }
+            for (CcncSearchStore.PlaceItem item : savedItems) {
+                addSavedOrRecentRow(false, item, cur, null, null);
+            }
+            return;
+        }
+
+        List<CcncSearchStore.PlaceItem> items = CcncSearchStore.getRecents(mCtx);
         if (items.isEmpty()) {
             TextView emp = new TextView(mCtx);
-            emp.setText(isRecent ? "최근 목적지 기록이 없습니다." : "등록된 지점이 없습니다.\n검색 결과에서 [위치 저장]을 눌러 추가하세요.");
+            emp.setText("최근 목적지 기록이 없습니다.");
             emp.setTextColor(0xFF8E9EAE);
             emp.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
             emp.setGravity(Gravity.CENTER);
@@ -1241,86 +1895,109 @@ public class CcncSearchOverlay extends FrameLayout {
             mSavedListBox.addView(emp, matchWrap());
             return;
         }
-        Location cur = mHost.getCurrentLocation();
         SimpleDateFormat dFmt = new SimpleDateFormat("yyyy. MM. dd.", Locale.US);
         SimpleDateFormat tFmt = new SimpleDateFormat("h:mm a", Locale.US);
         for (CcncSearchStore.PlaceItem item : items) {
-            LinearLayout rowWrap = new LinearLayout(mCtx);
-            rowWrap.setOrientation(LinearLayout.VERTICAL);
+            addSavedOrRecentRow(true, item, cur, dFmt, tFmt);
+        }
+    }
 
-            LinearLayout row = new LinearLayout(mCtx);
-            row.setOrientation(LinearLayout.HORIZONTAL);
-            row.setGravity(Gravity.CENTER_VERTICAL);
-            row.setPadding(dp(12), dp(12), dp(12), dp(12));
+    private void addQuickRoleRow(final int role, final CcncSearchStore.PlaceItem item, Location cur) {
+        final boolean isHome = (role == ROLE_HOME);
+        final String roleTitle = isHome ? "우리집" : "사무실";
+        LinearLayout rowWrap = new LinearLayout(mCtx);
+        rowWrap.setOrientation(LinearLayout.VERTICAL);
 
-            // Left icon + distance column matching D-map_searchlist_destination.png
-            LinearLayout iconCol = new LinearLayout(mCtx);
-            iconCol.setOrientation(LinearLayout.VERTICAL);
-            iconCol.setGravity(Gravity.CENTER);
-            ImageView iv = new ImageView(mCtx);
-            iv.setImageResource(isRecent ? R.drawable.ic_ccnc_flag : R.drawable.ic_ccnc_home);
-            iv.setColorFilter(0xFF32AFDC);
-            iconCol.addView(iv, new LinearLayout.LayoutParams(dp(18), dp(18)));
-            if (cur != null && item.hasCoords()) {
-                float d = calcDistMeters(cur.getLatitude(), cur.getLongitude(), item.lat, item.lng);
-                TextView dTv = new TextView(mCtx);
-                dTv.setText(formatDist(d));
-                dTv.setTextColor(0xFF32AFDC);
-                dTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
-                dTv.setGravity(Gravity.CENTER);
-                LinearLayout.LayoutParams dLp = wrap();
-                dLp.topMargin = dp(3);
-                iconCol.addView(dTv, dLp);
-            }
-            row.addView(iconCol, new LinearLayout.LayoutParams(dp(52), ViewGroup.LayoutParams.WRAP_CONTENT));
+        LinearLayout row = new LinearLayout(mCtx);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(12), dp(10), dp(12), dp(10));
 
-            LinearLayout col = new LinearLayout(mCtx);
-            col.setOrientation(LinearLayout.VERTICAL);
-            TextView nt = new TextView(mCtx);
-            nt.setText(item.name);
-            nt.setTextColor(0xFF32AFDC);
-            nt.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
-            nt.setTypeface(mMedTf);
-            nt.setSingleLine(true);
-            nt.setEllipsize(TextUtils.TruncateAt.END);
-            col.addView(nt, matchWrap());
-            if (!item.address.isEmpty()) {
-                TextView at = new TextView(mCtx);
-                at.setText(item.address);
-                at.setTextColor(0xFF9EB0C2);
-                at.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
-                at.setSingleLine(true);
-                at.setEllipsize(TextUtils.TruncateAt.END);
-                LinearLayout.LayoutParams aLp = matchWrap();
-                aLp.topMargin = dp(2);
-                col.addView(at, aLp);
-            }
-            LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-            cLp.leftMargin = dp(6);
-            cLp.rightMargin = dp(8);
-            row.addView(col, cLp);
+        LinearLayout iconCol = new LinearLayout(mCtx);
+        iconCol.setOrientation(LinearLayout.VERTICAL);
+        iconCol.setGravity(Gravity.CENTER);
+        ImageView iv = new ImageView(mCtx);
+        iv.setImageResource(isHome ? R.drawable.ic_ccnc_nav_home : R.drawable.ic_ccnc_nav_office);
+        iv.setColorFilter(item != null ? 0xFF56D4A0 : 0xFF7B8C9C);
+        iconCol.addView(iv, new LinearLayout.LayoutParams(dp(20), dp(20)));
+        if (cur != null && item != null && item.hasCoords()) {
+            float d = calcDistMeters(cur.getLatitude(), cur.getLongitude(), item.lat, item.lng);
+            TextView dTv = new TextView(mCtx);
+            dTv.setText(formatDist(d));
+            dTv.setTextColor(0xFF56D4A0);
+            dTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f);
+            dTv.setGravity(Gravity.CENTER);
+            LinearLayout.LayoutParams dLp = wrap();
+            dLp.topMargin = dp(2);
+            iconCol.addView(dTv, dLp);
+        }
+        row.addView(iconCol, new LinearLayout.LayoutParams(dp(52), ViewGroup.LayoutParams.WRAP_CONTENT));
 
-            LinearLayout rCol = new LinearLayout(mCtx);
-            rCol.setOrientation(LinearLayout.HORIZONTAL);
-            rCol.setGravity(Gravity.CENTER_VERTICAL);
-            if (isRecent && item.savedMs > 0) {
-                LinearLayout ts = new LinearLayout(mCtx);
-                ts.setOrientation(LinearLayout.VERTICAL);
-                ts.setGravity(Gravity.END);
-                Date dt = new Date(item.savedMs);
-                TextView dv = new TextView(mCtx);
-                dv.setText(dFmt.format(dt));
-                dv.setTextColor(0xFF7CA7B8);
-                dv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f);
-                ts.addView(dv, wrap());
-                TextView tv = new TextView(mCtx);
-                tv.setText(tFmt.format(dt));
-                tv.setTextColor(0xFF7CA7B8);
-                tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f);
-                ts.addView(tv, wrap());
-                rCol.addView(ts, wrap());
-            }
+        LinearLayout col = new LinearLayout(mCtx);
+        col.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout topLine = new LinearLayout(mCtx);
+        topLine.setOrientation(LinearLayout.HORIZONTAL);
+        topLine.setGravity(Gravity.CENTER_VERTICAL);
+        TextView tag = new TextView(mCtx);
+        tag.setText(roleTitle);
+        tag.setTextColor(item != null ? 0xFF69E2AF : 0xFF9EB0C2);
+        tag.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f);
+        tag.setTypeface(mMedTf);
+        tag.setPadding(dp(6), dp(1), dp(6), dp(1));
+        tag.setBackground(roundBox(item != null ? 0xFF102A20 : 0xFF25323E, dp(4),
+                item != null ? 0xFF2A8A62 : 0x22FFFFFF));
+        topLine.addView(tag, wrap());
+        TextView nt = new TextView(mCtx);
+        nt.setText(item != null ? item.name : (roleTitle + " 미등록"));
+        nt.setTextColor(item != null ? 0xFFF0F5FA : 0xFF8FA0B0);
+        nt.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+        nt.setTypeface(mMedTf);
+        nt.setSingleLine(true);
+        nt.setEllipsize(TextUtils.TruncateAt.END);
+        LinearLayout.LayoutParams ntLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        ntLp.leftMargin = dp(6);
+        topLine.addView(nt, ntLp);
+        col.addView(topLine, matchWrap());
 
+        TextView at = new TextView(mCtx);
+        if (item != null && !item.address.isEmpty()) {
+            at.setText(item.address);
+            at.setTextColor(0xFF9EB0C2);
+        } else if (item != null) {
+            at.setText(item.hasCoords() ? "좌표 저장됨 · 탭하면 바로 안내" : "주소 검색으로 안내");
+            at.setTextColor(0xFF7FA0B2);
+        } else {
+            at.setText("탭하거나 [설정]을 눌러 주소를 등록하세요");
+            at.setTextColor(0xFF718394);
+        }
+        at.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
+        at.setSingleLine(true);
+        at.setEllipsize(TextUtils.TruncateAt.END);
+        LinearLayout.LayoutParams aLp = matchWrap();
+        aLp.topMargin = dp(2);
+        col.addView(at, aLp);
+        LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        cLp.leftMargin = dp(6);
+        cLp.rightMargin = dp(8);
+        row.addView(col, cLp);
+
+        LinearLayout rCol = new LinearLayout(mCtx);
+        rCol.setOrientation(LinearLayout.HORIZONTAL);
+        rCol.setGravity(Gravity.CENTER_VERTICAL);
+
+        TextView edit = new TextView(mCtx);
+        edit.setText(item != null ? "편집" : "설정");
+        edit.setTextColor(0xFF7AD6F2);
+        edit.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
+        edit.setPadding(dp(9), dp(5), dp(9), dp(5));
+        edit.setBackground(roundBox(0xFF1A303D, dp(4), 0x6632AFDC));
+        edit.setOnClickListener(v -> {
+            TouchBeep.play(mCtx);
+            showSavedEditorDialog(item, role);
+        });
+        rCol.addView(edit, wrap());
+
+        if (item != null) {
             TextView del = new TextView(mCtx);
             del.setText("삭제");
             del.setTextColor(0xFFD0DAE4);
@@ -1329,27 +2006,458 @@ public class CcncSearchOverlay extends FrameLayout {
             del.setBackground(roundBox(0xFF2B3948, dp(4), 0x22FFFFFF));
             del.setOnClickListener(v -> {
                 TouchBeep.play(mCtx);
-                if (isRecent) CcncSearchStore.removeRecent(mCtx, item);
-                else CcncSearchStore.removeSaved(mCtx, item);
-                populateSavedOrRecent(isRecent);
+                if (isHome) CcncSearchStore.clearHome(mCtx);
+                else CcncSearchStore.clearOffice(mCtx);
+                populateSavedOrRecent(false);
             });
             LinearLayout.LayoutParams delLp = wrap();
-            delLp.leftMargin = dp(8);
+            delLp.leftMargin = dp(6);
             rCol.addView(del, delLp);
-            row.addView(rCol, wrap());
+        }
+        row.addView(rCol, wrap());
 
-            row.setOnClickListener(v -> {
-                TouchBeep.play(mCtx);
-                CcncSearchStore.addRecent(mCtx, item);
+        row.setOnClickListener(v -> {
+            TouchBeep.play(mCtx);
+            if (item == null) {
+                showSavedEditorDialog(null, role);
+            } else {
                 hide();
                 mHost.onSetDestination(item);
-            });
-            rowWrap.addView(row, matchWrap());
-            View sep = new View(mCtx);
-            sep.setBackgroundColor(0x18FFFFFF);
-            rowWrap.addView(sep, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)));
-            mSavedListBox.addView(rowWrap, matchWrap());
+            }
+        });
+        rowWrap.addView(row, matchWrap());
+        View sep = new View(mCtx);
+        sep.setBackgroundColor(0x18FFFFFF);
+        rowWrap.addView(sep, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)));
+        mSavedListBox.addView(rowWrap, matchWrap());
+    }
+
+    private void addSavedOrRecentRow(final boolean isRecent, final CcncSearchStore.PlaceItem item,
+                                     Location cur, SimpleDateFormat dFmt, SimpleDateFormat tFmt) {
+        LinearLayout rowWrap = new LinearLayout(mCtx);
+        rowWrap.setOrientation(LinearLayout.VERTICAL);
+
+        LinearLayout row = new LinearLayout(mCtx);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(12), dp(11), dp(12), dp(11));
+
+        LinearLayout iconCol = new LinearLayout(mCtx);
+        iconCol.setOrientation(LinearLayout.VERTICAL);
+        iconCol.setGravity(Gravity.CENTER);
+        ImageView iv = new ImageView(mCtx);
+        iv.setImageResource(isRecent ? R.drawable.ic_ccnc_flag : R.drawable.ic_ccnc_home);
+        iv.setColorFilter(0xFF32AFDC);
+        iconCol.addView(iv, new LinearLayout.LayoutParams(dp(18), dp(18)));
+        if (cur != null && item.hasCoords()) {
+            float d = calcDistMeters(cur.getLatitude(), cur.getLongitude(), item.lat, item.lng);
+            TextView dTv = new TextView(mCtx);
+            dTv.setText(formatDist(d));
+            dTv.setTextColor(0xFF32AFDC);
+            dTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
+            dTv.setGravity(Gravity.CENTER);
+            LinearLayout.LayoutParams dLp = wrap();
+            dLp.topMargin = dp(3);
+            iconCol.addView(dTv, dLp);
         }
+        row.addView(iconCol, new LinearLayout.LayoutParams(dp(52), ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        LinearLayout col = new LinearLayout(mCtx);
+        col.setOrientation(LinearLayout.VERTICAL);
+        TextView nt = new TextView(mCtx);
+        nt.setText(item.name);
+        nt.setTextColor(0xFF32AFDC);
+        nt.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+        nt.setTypeface(mMedTf);
+        nt.setSingleLine(true);
+        nt.setEllipsize(TextUtils.TruncateAt.END);
+        col.addView(nt, matchWrap());
+        String subLine = item.address;
+        if (subLine.isEmpty() && !item.category.isEmpty()) subLine = item.category;
+        else if (!subLine.isEmpty() && !item.category.isEmpty()) subLine = item.category + " · " + subLine;
+        if (!subLine.isEmpty()) {
+            TextView at = new TextView(mCtx);
+            at.setText(subLine);
+            at.setTextColor(0xFF9EB0C2);
+            at.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+            at.setSingleLine(true);
+            at.setEllipsize(TextUtils.TruncateAt.END);
+            LinearLayout.LayoutParams aLp = matchWrap();
+            aLp.topMargin = dp(2);
+            col.addView(at, aLp);
+        }
+        LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        cLp.leftMargin = dp(6);
+        cLp.rightMargin = dp(8);
+        row.addView(col, cLp);
+
+        LinearLayout rCol = new LinearLayout(mCtx);
+        rCol.setOrientation(LinearLayout.HORIZONTAL);
+        rCol.setGravity(Gravity.CENTER_VERTICAL);
+        if (isRecent && item.savedMs > 0 && dFmt != null && tFmt != null) {
+            LinearLayout ts = new LinearLayout(mCtx);
+            ts.setOrientation(LinearLayout.VERTICAL);
+            ts.setGravity(Gravity.END);
+            Date dt = new Date(item.savedMs);
+            TextView dv = new TextView(mCtx);
+            dv.setText(dFmt.format(dt));
+            dv.setTextColor(0xFF7CA7B8);
+            dv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f);
+            ts.addView(dv, wrap());
+            TextView tv = new TextView(mCtx);
+            tv.setText(tFmt.format(dt));
+            tv.setTextColor(0xFF7CA7B8);
+            tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f);
+            ts.addView(tv, wrap());
+            rCol.addView(ts, wrap());
+        } else if (!isRecent) {
+            TextView edit = new TextView(mCtx);
+            edit.setText("편집");
+            edit.setTextColor(0xFF7AD6F2);
+            edit.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
+            edit.setPadding(dp(9), dp(5), dp(9), dp(5));
+            edit.setBackground(roundBox(0xFF1A303D, dp(4), 0x6632AFDC));
+            edit.setOnClickListener(v -> {
+                TouchBeep.play(mCtx);
+                showSavedEditorDialog(item, ROLE_NONE);
+            });
+            rCol.addView(edit, wrap());
+        }
+
+        TextView del = new TextView(mCtx);
+        del.setText("삭제");
+        del.setTextColor(0xFFD0DAE4);
+        del.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
+        del.setPadding(dp(9), dp(5), dp(9), dp(5));
+        del.setBackground(roundBox(0xFF2B3948, dp(4), 0x22FFFFFF));
+        del.setOnClickListener(v -> {
+            TouchBeep.play(mCtx);
+            if (isRecent) CcncSearchStore.removeRecent(mCtx, item);
+            else CcncSearchStore.removeSaved(mCtx, item);
+            populateSavedOrRecent(isRecent);
+        });
+        LinearLayout.LayoutParams delLp = wrap();
+        delLp.leftMargin = dp(6);
+        rCol.addView(del, delLp);
+        row.addView(rCol, wrap());
+
+        row.setOnClickListener(v -> {
+            TouchBeep.play(mCtx);
+            CcncSearchStore.addRecent(mCtx, item);
+            hide();
+            mHost.onSetDestination(item);
+        });
+        rowWrap.addView(row, matchWrap());
+        View sep = new View(mCtx);
+        sep.setBackgroundColor(0x18FFFFFF);
+        rowWrap.addView(sep, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)));
+        mSavedListBox.addView(rowWrap, matchWrap());
+    }
+
+    private void showSavedEditorDialog(final CcncSearchStore.PlaceItem existing, final int fixedRole) {
+        final boolean isEdit = (existing != null);
+        final String dialogTitle;
+        if (fixedRole == ROLE_HOME) dialogTitle = isEdit ? "우리집 편집" : "우리집 등록";
+        else if (fixedRole == ROLE_OFFICE) dialogTitle = isEdit ? "사무실 편집" : "사무실 등록";
+        else dialogTitle = isEdit ? "등록 지점 편집" : "등록 지점 추가";
+
+        final double[] coordHolder = {
+                existing != null ? existing.lat : 0.0,
+                existing != null ? existing.lng : 0.0
+        };
+        final int[] assignRole = {fixedRole};
+        if (fixedRole == ROLE_NONE && existing != null) {
+            CcncSearchStore.PlaceItem h = CcncSearchStore.getHome(mCtx);
+            CcncSearchStore.PlaceItem o = CcncSearchStore.getOffice(mCtx);
+            if (h != null && (existing.key().equals(h.key()) || existing.name.equals(h.name))) {
+                assignRole[0] = ROLE_HOME;
+            } else if (o != null && (existing.key().equals(o.key()) || existing.name.equals(o.name))) {
+                assignRole[0] = ROLE_OFFICE;
+            }
+        }
+
+        LinearLayout box = new LinearLayout(mCtx);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setBackground(roundBox(0xFF1E252F, dp(12), 0x33FFFFFF));
+        box.setPadding(dp(18), dp(14), dp(18), dp(12));
+
+        TextView titleTv = new TextView(mCtx);
+        titleTv.setText(dialogTitle);
+        titleTv.setTextColor(0xFFF1F5F8);
+        titleTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f);
+        titleTv.setTypeface(mMedTf);
+        box.addView(titleTv, matchWrap());
+
+        // Row 1: Name + Category
+        LinearLayout r1 = new LinearLayout(mCtx);
+        r1.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams r1Lp = matchWrap();
+        r1Lp.topMargin = dp(10);
+        final EditText nameEt = makeDialogInput(fixedRole == ROLE_HOME ? "장소 이름 (예: 우리집)"
+                : (fixedRole == ROLE_OFFICE ? "장소 이름 (예: 사무실)" : "장소 이름 * (예: 자주 가는 카페)"));
+        if (existing != null) nameEt.setText(existing.name);
+        else if (fixedRole == ROLE_HOME) nameEt.setText("우리집");
+        else if (fixedRole == ROLE_OFFICE) nameEt.setText("사무실");
+        r1.addView(nameEt, new LinearLayout.LayoutParams(0, dp(38), 1.45f));
+
+        final EditText catEt = makeDialogInput("분류/메모 (선택)");
+        if (existing != null && !existing.category.isEmpty()) catEt.setText(existing.category);
+        else if (fixedRole == ROLE_HOME) catEt.setText("집");
+        else if (fixedRole == ROLE_OFFICE) catEt.setText("사무실");
+        LinearLayout.LayoutParams catLp = new LinearLayout.LayoutParams(0, dp(38), 0.9f);
+        catLp.leftMargin = dp(8);
+        r1.addView(catEt, catLp);
+        box.addView(r1, r1Lp);
+
+        // Row 2: Address + Auto-geocode button
+        LinearLayout r2 = new LinearLayout(mCtx);
+        r2.setOrientation(LinearLayout.HORIZONTAL);
+        r2.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams r2Lp = matchWrap();
+        r2Lp.topMargin = dp(8);
+        final EditText addrEt = makeDialogInput("주소 또는 검색어 (예: 경기 고양시 일산서구 킨텍스로 217-6)");
+        if (existing != null) addrEt.setText(existing.address);
+        r2.addView(addrEt, new LinearLayout.LayoutParams(0, dp(38), 1f));
+
+        final TextView coordTv = new TextView(mCtx);
+        coordTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
+        if (existing != null && existing.hasCoords()) {
+            coordTv.setText(String.format(Locale.US, "좌표 확인됨 (%.4f, %.4f)", existing.lat, existing.lng));
+            coordTv.setTextColor(0xFF69E2AF);
+        } else {
+            coordTv.setText("좌표 없음 (저장 시 주소 자동 변환 시도)");
+            coordTv.setTextColor(0xFF8FA0B0);
+        }
+
+        Button geoBtn = makeDialogBtn("좌표 찾기", 0xFF142B35, 0xFF40B4DA, 0xFF32AFDC);
+        geoBtn.setOnClickListener(v -> {
+            TouchBeep.play(mCtx);
+            final String q = addrEt.getText().toString().trim();
+            final String fallbackName = nameEt.getText().toString().trim();
+            final String lookup = !q.isEmpty() ? q : fallbackName;
+            if (lookup.isEmpty()) {
+                Toast.makeText(mCtx, "먼저 주소나 장소 이름을 입력하세요.", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            if (!Geocoder.isPresent()) {
+                Toast.makeText(mCtx, "이 기기에서 지오코더를 사용할 수 없습니다.", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            coordTv.setText("좌표 검색 중...");
+            coordTv.setTextColor(0xFF40B4DA);
+            mGeoExec.execute(() -> {
+                try {
+                    Geocoder geo = new Geocoder(mCtx, Locale.KOREA);
+                    List<Address> res = geo.getFromLocationName(lookup, 1);
+                    if (res != null && !res.isEmpty()) {
+                        final Address a = res.get(0);
+                        mMain.post(() -> {
+                            coordHolder[0] = a.getLatitude();
+                            coordHolder[1] = a.getLongitude();
+                            if (addrEt.getText().toString().trim().isEmpty()) {
+                                String line = a.getAddressLine(0);
+                                if (line != null) addrEt.setText(line.replaceFirst("^대한민국\\s*", "").trim());
+                            }
+                            coordTv.setText(String.format(Locale.US, "좌표 확인됨 (%.4f, %.4f)",
+                                    coordHolder[0], coordHolder[1]));
+                            coordTv.setTextColor(0xFF69E2AF);
+                        });
+                    } else {
+                        mMain.post(() -> {
+                            coordTv.setText("좌표를 찾지 못했습니다 (주소로 검색 안내됨)");
+                            coordTv.setTextColor(0xFFF2B65A);
+                        });
+                    }
+                } catch (Throwable t) {
+                    mMain.post(() -> {
+                        coordTv.setText("좌표 검색 실패: " + t.getMessage());
+                        coordTv.setTextColor(0xFFF2B65A);
+                    });
+                }
+            });
+        });
+        LinearLayout.LayoutParams gLp = new LinearLayout.LayoutParams(dp(82), dp(38));
+        gLp.leftMargin = dp(8);
+        r2.addView(geoBtn, gLp);
+        box.addView(r2, r2Lp);
+
+        // Row 3: Phone + coordinate status
+        LinearLayout r3 = new LinearLayout(mCtx);
+        r3.setOrientation(LinearLayout.HORIZONTAL);
+        r3.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams r3Lp = matchWrap();
+        r3Lp.topMargin = dp(8);
+        final EditText telEt = makeDialogInput("전화번호 (선택)");
+        if (existing != null && !existing.tel.isEmpty()) telEt.setText(existing.tel);
+        r3.addView(telEt, new LinearLayout.LayoutParams(0, dp(36), 0.9f));
+        LinearLayout.LayoutParams ctLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.3f);
+        ctLp.leftMargin = dp(10);
+        r3.addView(coordTv, ctLp);
+        box.addView(r3, r3Lp);
+
+        // Row 4: Quick-assign Home / Office chips (only when editing regular saved place)
+        if (fixedRole == ROLE_NONE) {
+            LinearLayout roleRow = new LinearLayout(mCtx);
+            roleRow.setOrientation(LinearLayout.HORIZONTAL);
+            roleRow.setGravity(Gravity.CENTER_VERTICAL);
+            LinearLayout.LayoutParams rrLp = matchWrap();
+            rrLp.topMargin = dp(8);
+            final TextView[] chips = new TextView[3];
+            final String[] labels = {"일반 저장", "우리집으로도 지정", "사무실로도 지정"};
+            final int[] vals = {ROLE_NONE, ROLE_HOME, ROLE_OFFICE};
+            for (int i = 0; i < 3; i++) {
+                final int idx = i;
+                TextView ch = new TextView(mCtx);
+                ch.setText(labels[i]);
+                ch.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+                ch.setGravity(Gravity.CENTER);
+                ch.setPadding(dp(10), dp(6), dp(10), dp(6));
+                ch.setOnClickListener(v -> {
+                    TouchBeep.play(mCtx);
+                    assignRole[0] = vals[idx];
+                    for (int j = 0; j < 3; j++) {
+                        boolean on = (assignRole[0] == vals[j]);
+                        chips[j].setBackground(roundBox(on ? 0xFF142B35 : 0xFF141B23, dp(6),
+                                on ? 0xFF32AFDC : 0x22FFFFFF));
+                        chips[j].setTextColor(on ? 0xFF56C9EE : 0xFF98A5B3);
+                    }
+                });
+                chips[i] = ch;
+                boolean on = (assignRole[0] == vals[i]);
+                ch.setBackground(roundBox(on ? 0xFF142B35 : 0xFF141B23, dp(6),
+                        on ? 0xFF32AFDC : 0x22FFFFFF));
+                ch.setTextColor(on ? 0xFF56C9EE : 0xFF98A5B3);
+                LinearLayout.LayoutParams chLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+                if (i > 0) chLp.leftMargin = dp(6);
+                roleRow.addView(ch, chLp);
+            }
+            box.addView(roleRow, rrLp);
+        }
+
+        final AlertDialog dlg = new AlertDialog.Builder(mCtx).setView(box).create();
+
+        // Bottom actions
+        LinearLayout btns = new LinearLayout(mCtx);
+        btns.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams btLp = matchWrap();
+        btLp.topMargin = dp(12);
+        if (isEdit) {
+            Button delBtn = makeDialogBtn("삭제", 0xFF3A1A1E, 0xFFFF8A8A, 0xFFCF5858);
+            delBtn.setOnClickListener(v -> {
+                TouchBeep.play(mCtx);
+                if (fixedRole == ROLE_HOME) CcncSearchStore.clearHome(mCtx);
+                else if (fixedRole == ROLE_OFFICE) CcncSearchStore.clearOffice(mCtx);
+                else CcncSearchStore.removeSaved(mCtx, existing);
+                populateSavedOrRecent(false);
+                Toast.makeText(mCtx, "삭제했습니다.", Toast.LENGTH_SHORT).show();
+                dlg.dismiss();
+            });
+            LinearLayout.LayoutParams dlLp = new LinearLayout.LayoutParams(0, dp(36), 0.75f);
+            dlLp.rightMargin = dp(8);
+            btns.addView(delBtn, dlLp);
+        }
+
+        Button cancelBtn = makeDialogBtn("취소", 0xFF232B34, 0xFF9EB0C2, 0x26FFFFFF);
+        cancelBtn.setOnClickListener(v -> dlg.dismiss());
+        LinearLayout.LayoutParams clLp = new LinearLayout.LayoutParams(0, dp(36), 1f);
+        clLp.rightMargin = dp(8);
+        btns.addView(cancelBtn, clLp);
+
+        Button saveBtn = makeDialogBtn("저장", 0xFF142B35, 0xFF56C9EE, 0xFF32AFDC);
+        saveBtn.setOnClickListener(v -> {
+            TouchBeep.play(mCtx);
+            String nm = nameEt.getText().toString().trim();
+            String ad = addrEt.getText().toString().trim();
+            String ct = catEt.getText().toString().trim();
+            String tl = telEt.getText().toString().trim();
+            if (nm.isEmpty()) {
+                Toast.makeText(mCtx, "장소 이름을 입력해 주세요.", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            final CcncSearchStore.PlaceItem saved = new CcncSearchStore.PlaceItem(
+                    existing != null ? existing.id : "",
+                    nm, ad, ct, tl, coordHolder[0], coordHolder[1],
+                    existing != null && existing.savedMs > 0L ? existing.savedMs : System.currentTimeMillis());
+            if (fixedRole == ROLE_HOME) {
+                CcncSearchStore.setHome(mCtx, saved);
+            } else if (fixedRole == ROLE_OFFICE) {
+                CcncSearchStore.setOffice(mCtx, saved);
+            } else {
+                if (isEdit) CcncSearchStore.updateSaved(mCtx, existing, saved);
+                else CcncSearchStore.addSaved(mCtx, saved);
+                if (assignRole[0] == ROLE_HOME) CcncSearchStore.setHome(mCtx, saved);
+                else if (assignRole[0] == ROLE_OFFICE) CcncSearchStore.setOffice(mCtx, saved);
+            }
+            populateSavedOrRecent(false);
+            Toast.makeText(mCtx, isEdit ? "수정되었습니다: " + nm : "추가되었습니다: " + nm, Toast.LENGTH_SHORT).show();
+            dlg.dismiss();
+
+            // Best-effort background geocode if user typed an address without pressing 좌표 찾기
+            if (!saved.hasCoords() && !ad.isEmpty() && Geocoder.isPresent()) {
+                final String q = ad;
+                mGeoExec.execute(() -> {
+                    try {
+                        Geocoder geo = new Geocoder(mCtx, Locale.KOREA);
+                        List<Address> res = geo.getFromLocationName(q, 1);
+                        if (res != null && !res.isEmpty()) {
+                            Address a = res.get(0);
+                            CcncSearchStore.PlaceItem withCoords = new CcncSearchStore.PlaceItem(
+                                    saved.id, saved.name, saved.address, saved.category, saved.tel,
+                                    a.getLatitude(), a.getLongitude(), saved.savedMs);
+                            mMain.post(() -> {
+                                if (fixedRole == ROLE_HOME) CcncSearchStore.setHome(mCtx, withCoords);
+                                else if (fixedRole == ROLE_OFFICE) CcncSearchStore.setOffice(mCtx, withCoords);
+                                else CcncSearchStore.updateSaved(mCtx, saved, withCoords);
+                                if (isShowing() && mMode == MODE_SAVED && !mSavedIsRecent) {
+                                    populateSavedOrRecent(false);
+                                }
+                            });
+                        }
+                    } catch (Throwable ignored) {}
+                });
+            }
+        });
+        btns.addView(saveBtn, new LinearLayout.LayoutParams(0, dp(36), 1f));
+        box.addView(btns, btLp);
+
+        dlg.show();
+        if (dlg.getWindow() != null) {
+            dlg.getWindow().setBackgroundDrawableResource(android.R.color.transparent);
+            dlg.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_PAN);
+            int maxW = Math.max(dp(340), mCtx.getResources().getDisplayMetrics().widthPixels - dp(40));
+            dlg.getWindow().setLayout(Math.min(dp(560), maxW), ViewGroup.LayoutParams.WRAP_CONTENT);
+        }
+    }
+
+    private EditText makeDialogInput(String hint) {
+        EditText et = new EditText(mCtx);
+        et.setHint(hint);
+        et.setHintTextColor(0xFF636F7D);
+        et.setTextColor(0xFFF1F5F8);
+        et.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        et.setSingleLine(true);
+        et.setPadding(dp(10), dp(6), dp(10), dp(6));
+        et.setBackground(roundBox(0xFF131920, dp(7), 0x26FFFFFF));
+        return et;
+    }
+
+    private Button makeDialogBtn(String label, int bg, int fg, int stroke) {
+        Button b = new Button(mCtx);
+        b.setText(label);
+        b.setAllCaps(false);
+        b.setTextColor(fg);
+        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+        b.setTypeface(mMedTf);
+        b.setPadding(dp(10), 0, dp(10), 0);
+        b.setMinimumHeight(0);
+        b.setMinimumWidth(0);
+        GradientDrawable norm = roundBox(bg, dp(7), stroke);
+        GradientDrawable press = roundBox(0xFF283644, dp(7), 0xFF56C9EE);
+        StateListDrawable sld = new StateListDrawable();
+        sld.addState(new int[]{android.R.attr.state_pressed}, press);
+        sld.addState(new int[]{}, norm);
+        b.setBackground(sld);
+        return b;
     }
 
     // =========================================================================

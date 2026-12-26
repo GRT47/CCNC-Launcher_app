@@ -879,30 +879,57 @@ public class NavBridgeService extends AccessibilityService {
         List<TextEntry> all = new ArrayList<>();
         collectTextViews(root, all, new int[]{0});
         List<RouteOption> out = new ArrayList<>();
-        String[] known = {"실시간 추천", "큰길우선", "거리우선", "무료우선", "최소시간", "자동차 전용"};
+        List<String> seenLabels = new ArrayList<>();
+        String[] known = {
+                "실시간 추천", "큰길우선", "거리우선", "무료우선", "최소시간",
+                "자동차 전용", "어린이보호구역 회피", "어린이보호구역회피",
+                "최단거리", "편한길", "고속도로 우선", "고속도로우선", "일반도로", "추천경로"
+        };
+        int maxLeft = Math.round(dispW * 0.42f);
+        int minTop = Math.round(dispH * 0.14f);
+        int maxDx = Math.round(dispW * 0.14f);
+        int maxDy = Math.round(dispH * 0.24f);
+
         for (TextEntry e : all) {
-            if (e.bounds.left > Math.round(dispW * 0.42f) || e.bounds.top < Math.round(dispH * 0.25f)) continue;
+            if (e.bounds.left > maxLeft || e.bounds.top < minTop) continue;
+            if (e.text.isEmpty() || seenLabels.contains(e.text)) continue;
             boolean match = false;
             for (String k : known) {
                 if (k.equals(e.text)) { match = true; break; }
             }
+            // Fallback: catch any extra Naver Map route card that sits directly above a "N분" duration label
+            if (!match && e.text.length() >= 2 && e.text.length() <= 12
+                    && !e.text.contains("내위치") && !e.text.contains("도착")
+                    && !e.text.contains("출발") && !e.text.contains("안내")
+                    && !e.text.contains("원") && !e.text.matches(".*\\d+분.*")
+                    && !e.text.matches("\\d+(?:\\.\\d+)?\\s*(?:km|m)")) {
+                for (TextEntry other : all) {
+                    if (Math.abs(other.bounds.centerX() - e.bounds.centerX()) > maxDx) continue;
+                    int dy = other.bounds.top - e.bounds.bottom;
+                    if (dy >= -12 && dy <= Math.round(dispH * 0.10f)
+                            && other.text.matches("(?:\\d+시간\\s*)?\\d+분")) {
+                        match = true;
+                        break;
+                    }
+                }
+            }
             if (!match) continue;
-            // Find duration ("9분") and detail ("4.8km", "택시비 ...") near this card (DPI-independent %)
-            int maxDx = Math.round(dispW * 0.14f);
-            int maxDy = Math.round(dispH * 0.24f);
+            // Find duration ("9분") and detail ("4.8km" / "17m", "통행료 0원") near this card
             String dur = "", dist = "", fee = "";
             for (TextEntry other : all) {
                 if (Math.abs(other.bounds.centerX() - e.bounds.centerX()) > maxDx) continue;
                 int dy = other.bounds.top - e.bounds.bottom;
                 if (dy < -16 || dy > maxDy) continue;
                 if (dur.isEmpty() && other.text.matches("(?:\\d+시간\\s*)?\\d+분")) dur = other.text;
-                else if (dist.isEmpty() && other.text.matches("\\d+(?:\\.\\d+)?\\s*km")) dist = other.text;
+                else if (dist.isEmpty() && other.text.matches("\\d+(?:\\.\\d+)?\\s*(?:km|m)")) dist = other.text;
                 else if (fee.isEmpty() && (other.text.contains("원") || other.text.contains("무료"))) fee = other.text;
             }
             String detail = dist;
             if (!fee.isEmpty()) detail = detail.isEmpty() ? fee : (detail + " | " + fee);
-            out.add(new RouteOption(e.text, dur, detail, e.bounds.centerX(), e.bounds.centerY() + Math.round(dispH * 0.045f)));
-            if (out.size() >= 3) break;
+            seenLabels.add(e.text);
+            out.add(new RouteOption(e.text, dur, detail,
+                    e.bounds.centerX(), e.bounds.centerY() + Math.round(dispH * 0.045f)));
+            if (out.size() >= 8) break;
         }
         return out;
     }

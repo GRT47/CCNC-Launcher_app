@@ -112,6 +112,7 @@ public class MainActivity extends Activity implements MediaBridge.Listener, Call
     private static final int SET_TAB_AUTO = 4;
     private static final int SET_TAB_BT_INFO = 5;
     private static final int SET_TAB_DIAG = 6;
+    private static final int SET_TAB_PERMS = 7;
 
     private static final int[] CARD_TINTS = {
             0xFF202A36, 0xFF1D2E2E, 0xFF2B222E, 0xFF1D2534, 0xFF1B2B30, 0xFF28262F
@@ -204,6 +205,8 @@ public class MainActivity extends Activity implements MediaBridge.Listener, Call
         }
     };
     private TextView mHomeMapAddrView;
+    private ImageButton mHomeNavHomeBtn;
+    private ImageButton mHomeNavOfficeBtn;
     private LinearLayout mHomeMediaArtBg;
     private ImageView mHomeArtView;
     private TextView mHomeMediaTitle;
@@ -286,10 +289,10 @@ public class MainActivity extends Activity implements MediaBridge.Listener, Call
     private TextView mSetHeaderTitle;
     private TextView mSetClockTime;
     private TextView mSetClockAmPm;
-    private final LinearLayout[] mSetNavRows = new LinearLayout[7];
-    private final View[] mSetNavBars = new View[7];
-    private final TextView[] mSetNavTexts = new TextView[7];
-    private final View[] mSetPanes = new View[7];
+    private final LinearLayout[] mSetNavRows = new LinearLayout[8];
+    private final View[] mSetNavBars = new View[8];
+    private final TextView[] mSetNavTexts = new TextView[8];
+    private final View[] mSetPanes = new View[8];
     private LinearLayout mSetDevicesDockBtns;
     private LinearLayout mBondedListBox;
     private TextView mLocalBtNameView;
@@ -333,6 +336,21 @@ public class MainActivity extends Activity implements MediaBridge.Listener, Call
     private Button mKeepScreenBtn;
     private static boolean sReopenMapTab = false;
     private TextView mDiagText;
+    private View mDiagPermDot;
+    private TextView mDiagPermSummaryText;
+    private LinearLayout mDiagPermStrip;
+    // Dedicated Permission Diagnostics page views
+    private int mPermFilter = 0; // 0=ALL, 1=MISSING, 2=SPECIAL_ROLE, 3=RUNTIME, 4=ENV
+    private final Button[] mPermFilterBtns = new Button[5];
+    private LinearLayout mPermHeroCard;
+    private TextView mPermHeroBadge;
+    private TextView mPermHeroTitle;
+    private TextView mPermHeroSub;
+    private Button mPermHeroFixBtn;
+    private LinearLayout mPermGridContainer;
+    private Boolean mDiagRootAvailable = null;
+    private boolean mDiagRootChecking = false;
+    private PermissionDiag.Report mLastPermReport;
     private TextView mUpdateStatusView;
     private Button mUpdateCheckBtn;
     private Button mUpdateInstallBtn;
@@ -480,6 +498,7 @@ public class MainActivity extends Activity implements MediaBridge.Listener, Call
         updateAutoConnUi();
         if (mMediaBridge != null) mMediaBridge.refreshLocalSessions();
         if (mHomeDriverView != null) mHomeDriverView.setText(HeadunitPrefs.getDriverName(this));
+        refreshQuickDestButtons();
         if (mScreen == SCR_PHONE) refreshPhoneData();
         if (mScreen == SCR_SETTINGS) refreshSettingsData(false);
     }
@@ -497,6 +516,9 @@ public class MainActivity extends Activity implements MediaBridge.Listener, Call
             } else {
                 startOrUpdateLiveNavMap();
             }
+        }
+        if (mScreen == SCR_SETTINGS && (mSetTab == SET_TAB_DIAG || mSetTab == SET_TAB_PERMS)) {
+            refreshPermissionDiag(false);
         }
         if (mPendingUpdatePopup != null && !mUpdateDialogShowing) {
             AppUpdater.ReleaseInfo pend = mPendingUpdatePopup;
@@ -616,6 +638,14 @@ public class MainActivity extends Activity implements MediaBridge.Listener, Call
             } else if ("nav".equals(openTab)) {
                 showScreen(SCR_SETTINGS);
                 selectSettingsTab(SET_TAB_NAV);
+                return true;
+            } else if ("diag".equals(openTab)) {
+                showScreen(SCR_SETTINGS);
+                selectSettingsTab(SET_TAB_DIAG);
+                return true;
+            } else if ("perms".equals(openTab)) {
+                showScreen(SCR_SETTINGS);
+                selectSettingsTab(SET_TAB_PERMS);
                 return true;
             } else if ("update_preview".equals(openTab)) {
                 showScreen(SCR_HOME);
@@ -942,19 +972,35 @@ public class MainActivity extends Activity implements MediaBridge.Listener, Call
 
         footer.addView(texts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        // 2 circular outline quick buttons (Locate / Fullscreen Map) — matched to ccNC ~60dp
-        ImageButton locBtn = makeCcncCircleBtn(R.drawable.ic_ccnc_locate, 60, 15);
-        locBtn.setOnClickListener(v -> {
-            if (mMapCardView != null) mMapCardView.refreshNow();
-            Toast.makeText(this, "현재 위치 갱신 중...", Toast.LENGTH_SHORT).show();
+        // 2 circular outline quick buttons (Home / Office instant navigation) — solid reference symbols
+        mHomeNavHomeBtn = makeCcncCircleBtn(R.drawable.ic_ccnc_nav_home, 60, 15);
+        mHomeNavHomeBtn.setContentDescription("우리집 바로 안내 (길게 눌러 설정)");
+        mHomeNavHomeBtn.setOnClickListener(v -> {
+            TouchBeep.play(this);
+            handleQuickDestTap(true);
         });
-        footer.addView(locBtn, new LinearLayout.LayoutParams(dp(60), dp(60)));
+        mHomeNavHomeBtn.setOnLongClickListener(v -> {
+            TouchBeep.play(this);
+            showQuickDestDialog(true);
+            return true;
+        });
+        footer.addView(mHomeNavHomeBtn, new LinearLayout.LayoutParams(dp(60), dp(60)));
 
-        ImageButton fsBtn = makeCcncCircleBtn(R.drawable.ic_ccnc_fullscreen, 60, 15);
-        fsBtn.setOnClickListener(v -> openMapFromCard());
-        LinearLayout.LayoutParams fsLp = new LinearLayout.LayoutParams(dp(60), dp(60));
-        fsLp.leftMargin = dp(12);
-        footer.addView(fsBtn, fsLp);
+        mHomeNavOfficeBtn = makeCcncCircleBtn(R.drawable.ic_ccnc_nav_office, 60, 15);
+        mHomeNavOfficeBtn.setContentDescription("사무실 바로 안내 (길게 눌러 설정)");
+        mHomeNavOfficeBtn.setOnClickListener(v -> {
+            TouchBeep.play(this);
+            handleQuickDestTap(false);
+        });
+        mHomeNavOfficeBtn.setOnLongClickListener(v -> {
+            TouchBeep.play(this);
+            showQuickDestDialog(false);
+            return true;
+        });
+        LinearLayout.LayoutParams offLp = new LinearLayout.LayoutParams(dp(60), dp(60));
+        offLp.leftMargin = dp(12);
+        footer.addView(mHomeNavOfficeBtn, offLp);
+        refreshQuickDestButtons();
 
         card.addView(footer, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(124)));
         return card;
@@ -2522,16 +2568,16 @@ public class MainActivity extends Activity implements MediaBridge.Listener, Call
         body.setOrientation(LinearLayout.HORIZONTAL);
         body.setPadding(dp(0), dp(6), dp(14), dp(8));
 
-        // Left Sidebar aligned flush with 306dp bottom-left dock pill (7 organized ccNC tabs, all visible without scroll)
+        // Left Sidebar aligned flush with 306dp bottom-left dock pill (8 organized ccNC tabs, all visible without scroll)
         LinearLayout sidebar = new LinearLayout(this);
         sidebar.setOrientation(LinearLayout.VERTICAL);
-        String[] navLabels = {"기기 연결", "내비게이션", "디스플레이", "사운드", "자동 연결", "블루투스 정보", "시스템 · 진단"};
+        String[] navLabels = {"기기 연결", "내비게이션", "디스플레이", "사운드", "자동 연결", "블루투스 정보", "시스템 · 진단", "권한 진단"};
         for (int i = 0; i < navLabels.length; i++) {
             final int idx = i;
             LinearLayout row = new LinearLayout(this);
             row.setOrientation(LinearLayout.HORIZONTAL);
             row.setGravity(Gravity.CENTER_VERTICAL);
-            row.setPadding(0, dp(10), dp(14), dp(10));
+            row.setPadding(0, dp(8), dp(14), dp(8));
             row.setOnClickListener(v -> {
                 TouchBeep.play(this);
                 selectSettingsTab(idx);
@@ -2539,11 +2585,11 @@ public class MainActivity extends Activity implements MediaBridge.Listener, Call
 
             View bar = new View(this);
             bar.setBackgroundColor(0xFF32AFDC);
-            row.addView(bar, new LinearLayout.LayoutParams(dp(4), dp(24)));
+            row.addView(bar, new LinearLayout.LayoutParams(dp(4), dp(22)));
 
             TextView tv = new TextView(this);
             tv.setText(navLabels[i]);
-            tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f);
+            tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18.5f);
             tv.setTypeface(mLightTf);
             LinearLayout.LayoutParams tLp = wrap();
             tLp.leftMargin = dp(24);
@@ -2571,6 +2617,7 @@ public class MainActivity extends Activity implements MediaBridge.Listener, Call
         mSetPanes[SET_TAB_AUTO] = buildSetAutoPane();
         mSetPanes[SET_TAB_BT_INFO] = buildSetBtInfoPane();
         mSetPanes[SET_TAB_DIAG] = buildSetDiagPane();
+        mSetPanes[SET_TAB_PERMS] = buildSetPermsPane();
         for (View p : mSetPanes) paneStack.addView(p, matchMatch());
         body.addView(paneStack, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
 
@@ -3606,18 +3653,18 @@ public class MainActivity extends Activity implements MediaBridge.Listener, Call
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
         card.setBackgroundColor(Color.BLACK);
-        card.setPadding(dp(24), dp(12), dp(20), dp(14));
+        card.setPadding(dp(24), dp(10), dp(20), dp(12));
 
         // System quick actions (moved cleanly out of Map tab)
         LinearLayout sysRow = new LinearLayout(this);
         sysRow.setOrientation(LinearLayout.HORIZONTAL);
-        LinearLayout.LayoutParams qLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(40));
-        qLp.bottomMargin = dp(10);
-        mKeepScreenBtn = makeFlatBtn("화면 유지 ON", getColor(R.color.bg_button), getColor(R.color.text_primary), 12.0f);
+        LinearLayout.LayoutParams qLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(36));
+        qLp.bottomMargin = dp(8);
+        mKeepScreenBtn = makeFlatBtn("화면 유지 ON", getColor(R.color.bg_button), getColor(R.color.text_primary), 11.5f);
         mKeepScreenBtn.setOnClickListener(v -> toggleKeepScreenOn());
         sysRow.addView(mKeepScreenBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
 
-        Button refAppsBtn = makeFlatBtn("앱 새로고침", getColor(R.color.bg_button), getColor(R.color.text_primary), 12.0f);
+        Button refAppsBtn = makeFlatBtn("앱 새로고침", getColor(R.color.bg_button), getColor(R.color.text_primary), 11.5f);
         refAppsBtn.setOnClickListener(v -> {
             loadInstalledAppsAsync();
             if (mMapCardView != null) mMapCardView.refreshNow();
@@ -3627,13 +3674,13 @@ public class MainActivity extends Activity implements MediaBridge.Listener, Call
         raLp.leftMargin = dp(8);
         sysRow.addView(refAppsBtn, raLp);
 
-        Button roleBtn = makeFlatBtn("기본 전화앱", getColor(R.color.bg_button), getColor(R.color.text_primary), 12.0f);
+        Button roleBtn = makeFlatBtn("기본 전화앱", getColor(R.color.bg_button), getColor(R.color.text_primary), 11.5f);
         roleBtn.setOnClickListener(v -> requestDialerRole());
         LinearLayout.LayoutParams rlLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f);
         rlLp.leftMargin = dp(8);
         sysRow.addView(roleBtn, rlLp);
 
-        Button homeRoleBtn = makeFlatBtn("기본 홈 런처", getColor(R.color.bg_button), getColor(R.color.text_primary), 12.0f);
+        Button homeRoleBtn = makeFlatBtn("기본 홈 런처", getColor(R.color.bg_button), getColor(R.color.text_primary), 11.5f);
         homeRoleBtn.setOnClickListener(v -> requestHomeRole());
         LinearLayout.LayoutParams hlLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f);
         hlLp.leftMargin = dp(8);
@@ -3653,7 +3700,7 @@ public class MainActivity extends Activity implements MediaBridge.Listener, Call
         LinearLayout updBox = new LinearLayout(this);
         updBox.setOrientation(LinearLayout.VERTICAL);
         updBox.setBackground(roundRect(getColor(R.color.bg_card), dp(8), Color.TRANSPARENT, 0));
-        updBox.setPadding(dp(14), dp(10), dp(14), dp(10));
+        updBox.setPadding(dp(12), dp(8), dp(12), dp(8));
 
         LinearLayout updHdr = new LinearLayout(this);
         updHdr.setOrientation(LinearLayout.HORIZONTAL);
@@ -3661,7 +3708,7 @@ public class MainActivity extends Activity implements MediaBridge.Listener, Call
         TextView updTitle = new TextView(this);
         updTitle.setText("앱 업데이트 (GitHub)");
         updTitle.setTextColor(getColor(R.color.text_primary));
-        updTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+        updTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
         updTitle.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         updHdr.addView(updTitle, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
@@ -3674,21 +3721,21 @@ public class MainActivity extends Activity implements MediaBridge.Listener, Call
 
         mUpdateStatusView = new TextView(this);
         mUpdateStatusView.setTextColor(getColor(R.color.text_secondary));
-        mUpdateStatusView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        mUpdateStatusView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
         LinearLayout.LayoutParams usLp = matchWrap();
-        usLp.topMargin = dp(4);
+        usLp.topMargin = dp(2);
         updBox.addView(mUpdateStatusView, usLp);
 
         LinearLayout updBtnRow = new LinearLayout(this);
         updBtnRow.setOrientation(LinearLayout.HORIZONTAL);
         LinearLayout.LayoutParams ubLp = matchWrap();
-        ubLp.topMargin = dp(8);
+        ubLp.topMargin = dp(6);
 
-        mUpdateCheckBtn = makeFlatBtn("업데이트 확인", getColor(R.color.bg_button), getColor(R.color.text_primary), 12f);
+        mUpdateCheckBtn = makeFlatBtn("업데이트 확인", getColor(R.color.bg_button), getColor(R.color.text_primary), 11.5f);
         mUpdateCheckBtn.setOnClickListener(v -> triggerUpdateCheck(true));
-        updBtnRow.addView(mUpdateCheckBtn, new LinearLayout.LayoutParams(0, dp(34), 1f));
+        updBtnRow.addView(mUpdateCheckBtn, new LinearLayout.LayoutParams(0, dp(32), 1f));
 
-        mUpdateInstallBtn = makeFlatBtn("지금 업데이트", getColor(R.color.accent_soft), getColor(R.color.accent), 12f);
+        mUpdateInstallBtn = makeFlatBtn("지금 업데이트", getColor(R.color.accent_soft), getColor(R.color.accent), 11.5f);
         mUpdateInstallBtn.setOnClickListener(v -> {
             AppUpdater.ReleaseInfo rel = AppUpdater.getCachedLatest();
             if (rel != null && rel.isNewer) {
@@ -3697,45 +3744,84 @@ public class MainActivity extends Activity implements MediaBridge.Listener, Call
                 triggerUpdateCheck(true);
             }
         });
-        LinearLayout.LayoutParams uiLp = new LinearLayout.LayoutParams(0, dp(34), 1f);
+        LinearLayout.LayoutParams uiLp = new LinearLayout.LayoutParams(0, dp(32), 1f);
         uiLp.leftMargin = dp(8);
         updBtnRow.addView(mUpdateInstallBtn, uiLp);
 
-        mUpdateAutoCheckBtn = makeFlatBtn("자동 확인 ON", getColor(R.color.accent_soft), getColor(R.color.accent), 12f);
+        mUpdateAutoCheckBtn = makeFlatBtn("자동 확인 ON", getColor(R.color.accent_soft), getColor(R.color.accent), 11.5f);
         mUpdateAutoCheckBtn.setOnClickListener(v -> {
             boolean next = !HeadunitPrefs.isAutoUpdateCheckEnabled(this);
             HeadunitPrefs.setAutoUpdateCheckEnabled(this, next);
             refreshUpdateUi();
         });
-        LinearLayout.LayoutParams acLp = new LinearLayout.LayoutParams(0, dp(34), 1f);
+        LinearLayout.LayoutParams acLp = new LinearLayout.LayoutParams(0, dp(32), 1f);
         acLp.leftMargin = dp(8);
         updBtnRow.addView(mUpdateAutoCheckBtn, acLp);
 
-        mUpdateAutoInstallBtn = makeFlatBtn("자동 설치 OFF", getColor(R.color.bg_button), getColor(R.color.text_secondary), 12f);
+        mUpdateAutoInstallBtn = makeFlatBtn("자동 설치 OFF", getColor(R.color.bg_button), getColor(R.color.text_secondary), 11.5f);
         mUpdateAutoInstallBtn.setOnClickListener(v -> {
             boolean next = !HeadunitPrefs.isAutoUpdateInstallEnabled(this);
             HeadunitPrefs.setAutoUpdateInstallEnabled(this, next);
             refreshUpdateUi();
         });
-        LinearLayout.LayoutParams aiLp = new LinearLayout.LayoutParams(0, dp(34), 1f);
+        LinearLayout.LayoutParams aiLp = new LinearLayout.LayoutParams(0, dp(32), 1f);
         aiLp.leftMargin = dp(8);
         updBtnRow.addView(mUpdateAutoInstallBtn, aiLp);
 
         updBox.addView(updBtnRow, ubLp);
         LinearLayout.LayoutParams boxLp = matchWrap();
-        boxLp.bottomMargin = dp(12);
+        boxLp.bottomMargin = dp(8);
         card.addView(updBox, boxLp);
 
+        // Quick shortcut strip to dedicated Permission Diagnostics page
+        mDiagPermStrip = new LinearLayout(this);
+        mDiagPermStrip.setOrientation(LinearLayout.HORIZONTAL);
+        mDiagPermStrip.setGravity(Gravity.CENTER_VERTICAL);
+        mDiagPermStrip.setBackground(roundRect(0xFF0E241C, dp(8), 0xFF1E8F61, dp(1)));
+        mDiagPermStrip.setPadding(dp(12), dp(7), dp(10), dp(7));
+        mDiagPermStrip.setOnClickListener(v -> {
+            TouchBeep.play(this);
+            selectSettingsTab(SET_TAB_PERMS);
+        });
+
+        mDiagPermDot = new View(this);
+        mDiagPermDot.setBackground(roundRect(0xFF26C485, dp(5), Color.TRANSPARENT, 0));
+        LinearLayout.LayoutParams dpLp = new LinearLayout.LayoutParams(dp(9), dp(9));
+        dpLp.rightMargin = dp(10);
+        mDiagPermStrip.addView(mDiagPermDot, dpLp);
+
+        mDiagPermSummaryText = new TextView(this);
+        mDiagPermSummaryText.setText("권한 진단 불러오는 중...");
+        mDiagPermSummaryText.setTextColor(0xFF69E2AF);
+        mDiagPermSummaryText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+        mDiagPermSummaryText.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        mDiagPermStrip.addView(mDiagPermSummaryText, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        Button openPermsBtn = makeFlatBtn("권한 진단 열기  ›", getColor(R.color.bg_button), getColor(R.color.text_primary), 11.5f);
+        openPermsBtn.setPadding(dp(12), 0, dp(12), 0);
+        openPermsBtn.setOnClickListener(v -> {
+            TouchBeep.play(this);
+            selectSettingsTab(SET_TAB_PERMS);
+        });
+        mDiagPermStrip.addView(openPermsBtn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(28)));
+
+        LinearLayout.LayoutParams stripLp = matchWrap();
+        stripLp.bottomMargin = dp(10);
+        card.addView(mDiagPermStrip, stripLp);
+
+        // Module · Bluetooth diagnostics header + monospace log
         LinearLayout hdr = new LinearLayout(this);
         hdr.setOrientation(LinearLayout.HORIZONTAL);
         hdr.setGravity(Gravity.CENTER_VERTICAL);
         hdr.addView(makeSectionTitle("모듈 · Bluetooth 진단"), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         Button refBtn = makeFlatBtn("새로고침", getColor(R.color.bg_button), getColor(R.color.text_primary), 12);
         refBtn.setOnClickListener(v -> refreshSettingsData(false));
-        hdr.addView(refBtn, wrap());
+        hdr.addView(refBtn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(32)));
         Button rootBtn = makeFlatBtn("루트 덤프", getColor(R.color.bg_button), getColor(R.color.text_primary), 12);
         rootBtn.setOnClickListener(v -> refreshSettingsData(true));
-        hdr.addView(rootBtn, marginLeft(dp(8)));
+        LinearLayout.LayoutParams rbLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(32));
+        rbLp.leftMargin = dp(8);
+        hdr.addView(rootBtn, rbLp);
         card.addView(hdr, matchWrap());
 
         ScrollView sv = new ScrollView(this);
@@ -3746,14 +3832,457 @@ public class MainActivity extends Activity implements MediaBridge.Listener, Call
         mDiagText.setTypeface(Typeface.MONOSPACE);
         sv.addView(mDiagText);
         LinearLayout.LayoutParams svLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
-        svLp.topMargin = dp(10);
+        svLp.topMargin = dp(8);
         card.addView(sv, svLp);
+        return card;
+    }
+
+    // =========================================================================
+    // DEDICATED PAGE: PERMISSION DIAGNOSTICS (2-Column ccNC Touch Grid)
+    // =========================================================================
+    private View buildSetPermsPane() {
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(Color.BLACK);
+        root.setPadding(dp(22), dp(8), dp(18), dp(10));
+
+        // 1. Hero status banner with big car-friendly action buttons
+        mPermHeroCard = new LinearLayout(this);
+        mPermHeroCard.setOrientation(LinearLayout.HORIZONTAL);
+        mPermHeroCard.setGravity(Gravity.CENTER_VERTICAL);
+        mPermHeroCard.setBackground(roundRect(0xFF0E241C, dp(10), 0xFF1E8F61, dp(1)));
+        mPermHeroCard.setPadding(dp(14), dp(10), dp(12), dp(10));
+
+        mPermHeroBadge = new TextView(this);
+        mPermHeroBadge.setText("✓");
+        mPermHeroBadge.setTextColor(0xFFFFFFFF);
+        mPermHeroBadge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 19f);
+        mPermHeroBadge.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        mPermHeroBadge.setGravity(Gravity.CENTER);
+        mPermHeroBadge.setBackground(roundRect(0xFF1D9E68, dp(20), Color.TRANSPARENT, 0));
+        LinearLayout.LayoutParams hbLp = new LinearLayout.LayoutParams(dp(40), dp(40));
+        hbLp.rightMargin = dp(12);
+        mPermHeroCard.addView(mPermHeroBadge, hbLp);
+
+        LinearLayout heroTexts = new LinearLayout(this);
+        heroTexts.setOrientation(LinearLayout.VERTICAL);
+        mPermHeroTitle = new TextView(this);
+        mPermHeroTitle.setText("권한 진단 중...");
+        mPermHeroTitle.setTextColor(0xFF7CE8B9);
+        mPermHeroTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f);
+        mPermHeroTitle.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        heroTexts.addView(mPermHeroTitle, matchWrap());
+
+        mPermHeroSub = new TextView(this);
+        mPermHeroSub.setText("");
+        mPermHeroSub.setTextColor(0xFFBFCBD6);
+        mPermHeroSub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        mPermHeroSub.setSingleLine(true);
+        mPermHeroSub.setEllipsize(TextUtils.TruncateAt.END);
+        LinearLayout.LayoutParams hsLp = matchWrap();
+        hsLp.topMargin = dp(2);
+        heroTexts.addView(mPermHeroSub, hsLp);
+        mPermHeroCard.addView(heroTexts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        mPermHeroFixBtn = makeFlatBtn("누락 해결", 0xFFDCA24A, 0xFF121212, 12f);
+        mPermHeroFixBtn.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        mPermHeroFixBtn.setPadding(dp(14), 0, dp(14), 0);
+        mPermHeroFixBtn.setOnClickListener(v -> {
+            TouchBeep.play(this);
+            PermissionDiag.Report rep = mLastPermReport != null
+                    ? mLastPermReport : PermissionDiag.evaluate(this, mDiagRootAvailable);
+            if (!rep.missingRuntimePerms.isEmpty()) {
+                requestPermissions(rep.missingRuntimePerms.toArray(new String[0]), REQ_PERMS);
+            } else {
+                PermissionDiag.CheckItem next = rep.firstMissingNonRuntimeCore();
+                if (next != null) {
+                    PermissionDiag.openFix(this, next, REQ_PERMS,
+                            this::requestDialerRole, this::requestHomeRole);
+                } else {
+                    Toast.makeText(this, "모든 필수 권한이 허용되어 있습니다.", Toast.LENGTH_SHORT).show();
+                }
+            }
+        });
+        LinearLayout.LayoutParams fxLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(36));
+        fxLp.leftMargin = dp(10);
+        mPermHeroCard.addView(mPermHeroFixBtn, fxLp);
+
+        Button appInfoBtn = makeFlatBtn("앱 정보", getColor(R.color.bg_button), getColor(R.color.text_primary), 12f);
+        appInfoBtn.setPadding(dp(14), 0, dp(14), 0);
+        appInfoBtn.setOnClickListener(v -> {
+            TouchBeep.play(this);
+            PermissionDiag.openAppDetailsSettings(this);
+        });
+        LinearLayout.LayoutParams aiLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(36));
+        aiLp.leftMargin = dp(8);
+        mPermHeroCard.addView(appInfoBtn, aiLp);
+
+        Button recheckBtn = makeFlatBtn("다시 진단", getColor(R.color.accent_soft), getColor(R.color.accent), 12f);
+        recheckBtn.setPadding(dp(14), 0, dp(14), 0);
+        recheckBtn.setOnClickListener(v -> {
+            TouchBeep.play(this);
+            refreshPermissionDiag(true);
+            Toast.makeText(this, "권한 상태를 다시 점검했습니다.", Toast.LENGTH_SHORT).show();
+        });
+        LinearLayout.LayoutParams rcLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(36));
+        rcLp.leftMargin = dp(8);
+        mPermHeroCard.addView(recheckBtn, rcLp);
+
+        LinearLayout.LayoutParams heroLp = matchWrap();
+        heroLp.bottomMargin = dp(10);
+        root.addView(mPermHeroCard, heroLp);
+
+        // 2. Category filter pill row (big touch targets)
+        LinearLayout filterRow = new LinearLayout(this);
+        filterRow.setOrientation(LinearLayout.HORIZONTAL);
+        filterRow.setGravity(Gravity.CENTER_VERTICAL);
+        String[] filterLabels = {"전체", "누락만", "특수 · 역할", "런타임", "권장 · 선택"};
+        for (int i = 0; i < filterLabels.length; i++) {
+            final int fIdx = i;
+            Button fb = makeFlatBtn(filterLabels[i], getColor(R.color.bg_button), getColor(R.color.text_secondary), 12f);
+            fb.setPadding(dp(14), 0, dp(14), 0);
+            fb.setOnClickListener(v -> {
+                TouchBeep.play(this);
+                mPermFilter = fIdx;
+                refreshPermissionDiag(false);
+            });
+            mPermFilterBtns[i] = fb;
+            LinearLayout.LayoutParams fbLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(32));
+            if (i > 0) fbLp.leftMargin = dp(8);
+            filterRow.addView(fb, fbLp);
+        }
+
+        filterRow.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1f));
+        TextView hint = new TextView(this);
+        hint.setText("카드를 탭하면 바로 설정 · 상세 정보");
+        hint.setTextColor(getColor(R.color.text_muted));
+        hint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
+        filterRow.addView(hint, wrap());
+
+        LinearLayout.LayoutParams frLp = matchWrap();
+        frLp.bottomMargin = dp(8);
+        root.addView(filterRow, frLp);
+
+        // 3. Full-height 2-column scrollable permission grid
+        ScrollView sv = new ScrollView(this);
+        sv.setVerticalScrollBarEnabled(true);
+        mPermGridContainer = new LinearLayout(this);
+        mPermGridContainer.setOrientation(LinearLayout.VERTICAL);
+        mPermGridContainer.setPadding(0, 0, dp(4), dp(12));
+        sv.addView(mPermGridContainer, matchWrap());
+        root.addView(sv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        return root;
+    }
+
+    private void refreshPermissionDiag(boolean recheckRoot) {
+        if (recheckRoot) {
+            mDiagRootAvailable = null;
+        }
+        PermissionDiag.Report rep = PermissionDiag.evaluate(this, mDiagRootAvailable);
+        mLastPermReport = rep;
+
+        // 1) Update compact shortcut strip inside 시스템 · 진단
+        if (mDiagPermStrip != null && mDiagPermDot != null && mDiagPermSummaryText != null) {
+            boolean ok = rep.allCoreOk();
+            mDiagPermStrip.setBackground(roundRect(
+                    ok ? 0xFF0E241C : 0xFF281C11, dp(8),
+                    ok ? 0xFF1E8F61 : 0xFFDCA24A, dp(1)));
+            mDiagPermDot.setBackground(roundRect(
+                    ok ? 0xFF26C485 : 0xFFDCA24A, dp(5), Color.TRANSPARENT, 0));
+            mDiagPermSummaryText.setTextColor(ok ? 0xFF69E2AF : 0xFFF6C672);
+            mDiagPermSummaryText.setText(ok
+                    ? ("필수 권한 " + rep.coreGranted + "/" + rep.coreTotal + " 정상  ·  권장/선택 " + rep.envActive + "/" + rep.envTotal)
+                    : ("필수 권한 " + rep.coreMissing + "개 누락  (" + rep.coreGranted + "/" + rep.coreTotal + " 허용)  ·  " + TextUtils.join(", ", rep.missingCoreLabels)));
+        }
+
+        // 2) Update dedicated 권한 진단 page if constructed
+        if (mPermHeroCard != null && mPermGridContainer != null) {
+            boolean ok = rep.allCoreOk();
+            mPermHeroCard.setBackground(roundRect(
+                    ok ? 0xFF0E241C : 0xFF2A1B10, dp(10),
+                    ok ? 0xFF1E8F61 : 0xFFDCA24A, dp(1)));
+            mPermHeroBadge.setText(ok ? "✓" : String.valueOf(rep.coreMissing));
+            mPermHeroBadge.setBackground(roundRect(
+                    ok ? 0xFF1D9E68 : 0xFFDCA24A, dp(20), Color.TRANSPARENT, 0));
+            mPermHeroBadge.setTextColor(ok ? 0xFFFFFFFF : 0xFF121212);
+            mPermHeroTitle.setText(ok ? "모든 필수 권한 정상" : ("필수 권한 " + rep.coreMissing + "개 확인 필요"));
+            mPermHeroTitle.setTextColor(ok ? 0xFF7CE8B9 : 0xFFFFCF7D);
+            mPermHeroSub.setText(ok
+                    ? ("핵심 " + rep.coreGranted + "/" + rep.coreTotal + " 허용  ·  권장/선택 " + rep.envActive + "/" + rep.envTotal + " 활성  ·  일반 권한 7개 자동 허용됨")
+                    : ("누락 항목: " + TextUtils.join(", ", rep.missingCoreLabels)));
+
+            if (mPermHeroFixBtn != null) {
+                mPermHeroFixBtn.setVisibility(ok ? View.GONE : View.VISIBLE);
+                if (!ok) {
+                    mPermHeroFixBtn.setText(!rep.missingRuntimePerms.isEmpty()
+                            ? ("누락 일괄 요청 (" + rep.missingRuntimePerms.size() + ")")
+                            : "누락 설정 열기");
+                }
+            }
+
+            // Update filter pill counts & active styles
+            int countAll = rep.items.size();
+            int countMiss = 0;
+            int countSpecRole = 0;
+            int countRuntime = 0;
+            int countEnv = 0;
+            for (PermissionDiag.CheckItem it : rep.items) {
+                if (!it.granted) countMiss++;
+                if (it.group == PermissionDiag.Group.SPECIAL || it.group == PermissionDiag.Group.ROLE) countSpecRole++;
+                else if (it.group == PermissionDiag.Group.RUNTIME) countRuntime++;
+                else if (it.group == PermissionDiag.Group.ENV) countEnv++;
+            }
+            int[] counts = {countAll, countMiss, countSpecRole, countRuntime, countEnv};
+            String[] names = {"전체", "미허용", "특수 · 역할", "런타임", "권장 · 선택"};
+            for (int i = 0; i < mPermFilterBtns.length; i++) {
+                Button fb = mPermFilterBtns[i];
+                if (fb == null) continue;
+                boolean sel = (mPermFilter == i);
+                fb.setText(names[i] + "  " + counts[i]);
+                boolean warnPill = (i == 1 && rep.coreMissing > 0 && !sel);
+                fb.setBackground(roundRect(
+                        sel ? getColor(R.color.accent_soft) : (warnPill ? 0xFF2B1C12 : getColor(R.color.bg_button)),
+                        dp(16),
+                        sel ? getColor(R.color.accent) : (warnPill ? 0xFFDCA24A : 0x1FFFFFFF),
+                        dp(1)));
+                fb.setTextColor(sel ? getColor(R.color.accent)
+                        : (warnPill ? 0xFFFFCF7D : getColor(R.color.text_secondary)));
+            }
+
+            mPermGridContainer.removeAllViews();
+
+            if (mPermFilter == 0) {
+                // Float missing core items right to the top when any exist
+                List<PermissionDiag.CheckItem> missingCore = new ArrayList<>();
+                List<PermissionDiag.CheckItem> specRole = new ArrayList<>();
+                List<PermissionDiag.CheckItem> runtime = new ArrayList<>();
+                List<PermissionDiag.CheckItem> env = new ArrayList<>();
+                for (PermissionDiag.CheckItem it : rep.items) {
+                    if (it.required && !it.granted) {
+                        missingCore.add(it);
+                    } else if (it.group == PermissionDiag.Group.SPECIAL || it.group == PermissionDiag.Group.ROLE) {
+                        specRole.add(it);
+                    } else if (it.group == PermissionDiag.Group.RUNTIME) {
+                        runtime.add(it);
+                    } else {
+                        env.add(it);
+                    }
+                }
+                if (!missingCore.isEmpty()) {
+                    addPermSectionGrid("조치 필요 (필수 누락)", missingCore, 0xFFFFCF7D);
+                }
+                if (!specRole.isEmpty()) {
+                    addPermSectionGrid("특수 권한 · 기본 앱 역할", specRole, getColor(R.color.text_secondary));
+                }
+                if (!runtime.isEmpty()) {
+                    addPermSectionGrid("런타임 권한", runtime, getColor(R.color.text_secondary));
+                }
+                if (!env.isEmpty()) {
+                    addPermSectionGrid("권장 · 선택 환경", env, getColor(R.color.text_secondary));
+                }
+            } else {
+                List<PermissionDiag.CheckItem> filtered = new ArrayList<>();
+                for (PermissionDiag.CheckItem it : rep.items) {
+                    if (mPermFilter == 1 && !it.granted) filtered.add(it);
+                    else if (mPermFilter == 2 && (it.group == PermissionDiag.Group.SPECIAL || it.group == PermissionDiag.Group.ROLE)) filtered.add(it);
+                    else if (mPermFilter == 3 && it.group == PermissionDiag.Group.RUNTIME) filtered.add(it);
+                    else if (mPermFilter == 4 && it.group == PermissionDiag.Group.ENV) filtered.add(it);
+                }
+                if (filtered.isEmpty()) {
+                    LinearLayout emptyBox = new LinearLayout(this);
+                    emptyBox.setOrientation(LinearLayout.VERTICAL);
+                    emptyBox.setGravity(Gravity.CENTER);
+                    emptyBox.setBackground(roundRect(getColor(R.color.bg_card), dp(10), 0x22FFFFFF, dp(1)));
+                    emptyBox.setPadding(dp(20), dp(36), dp(20), dp(36));
+                    TextView et = new TextView(this);
+                    et.setText("미허용 항목이 없습니다");
+                    et.setTextColor(0xFF7CE8B9);
+                    et.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f);
+                    et.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+                    emptyBox.addView(et, wrap());
+                    TextView es = new TextView(this);
+                    es.setText("모든 필수 권한 및 권장 · 선택 항목이 정상 상태입니다.");
+                    es.setTextColor(getColor(R.color.text_muted));
+                    es.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+                    LinearLayout.LayoutParams esLp = wrap();
+                    esLp.topMargin = dp(4);
+                    emptyBox.addView(es, esLp);
+                    mPermGridContainer.addView(emptyBox, matchWrap());
+                } else {
+                    addPermSectionGrid(names[mPermFilter], filtered,
+                            mPermFilter == 1 ? 0xFFFFCF7D : getColor(R.color.text_secondary));
+                }
+            }
+        }
+
+        // Kick off async root check once (or on explicit re-diagnose)
+        if (mDiagRootAvailable == null && !mDiagRootChecking) {
+            mDiagRootChecking = true;
+            mBg.execute(() -> {
+                boolean ok = PermissionDiag.checkRootAvailable();
+                mMain.post(() -> {
+                    mDiagRootChecking = false;
+                    mDiagRootAvailable = ok;
+                    if (mScreen == SCR_SETTINGS && (mSetTab == SET_TAB_DIAG || mSetTab == SET_TAB_PERMS)) {
+                        refreshPermissionDiag(false);
+                    }
+                });
+            });
+        }
+    }
+
+    private void addPermSectionGrid(String title, List<PermissionDiag.CheckItem> items, int titleColor) {
+        TextView hdr = new TextView(this);
+        hdr.setText(title + "  (" + items.size() + ")");
+        hdr.setTextColor(titleColor);
+        hdr.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        hdr.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        hdr.setPadding(dp(2), dp(6), 0, dp(5));
+        mPermGridContainer.addView(hdr, matchWrap());
+
+        for (int i = 0; i < items.size(); i += 2) {
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.addView(buildPermCard(items.get(i)),
+                    new LinearLayout.LayoutParams(0, dp(56), 1f));
+
+            LinearLayout.LayoutParams rightLp = new LinearLayout.LayoutParams(0, dp(56), 1f);
+            rightLp.leftMargin = dp(8);
+            if (i + 1 < items.size()) {
+                row.addView(buildPermCard(items.get(i + 1)), rightLp);
+            } else {
+                row.addView(new View(this), rightLp);
+            }
+
+            LinearLayout.LayoutParams rLp = matchWrap();
+            rLp.bottomMargin = dp(8);
+            mPermGridContainer.addView(row, rLp);
+        }
+    }
+
+    private View buildPermCard(final PermissionDiag.CheckItem it) {
+        int bg;
+        int stroke;
+        int iconBg;
+        int iconFg;
+        String iconTxt;
+        if (it.granted) {
+            bg = getColor(R.color.bg_card);
+            stroke = 0x1EFFFFFF;
+            iconBg = 0xFF103224;
+            iconFg = 0xFF42DF9D;
+            iconTxt = "✓";
+        } else if (it.required) {
+            bg = 0xFF261618;
+            stroke = 0xFFCF5858;
+            iconBg = 0xFF431D22;
+            iconFg = 0xFFFF8686;
+            iconTxt = "!";
+        } else {
+            bg = 0xFF131920;
+            stroke = 0x33DCA24A;
+            iconBg = 0xFF242B33;
+            iconFg = 0xFFB5C0CB;
+            iconTxt = "•";
+        }
+
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.HORIZONTAL);
+        card.setGravity(Gravity.CENTER_VERTICAL);
+        card.setPadding(dp(11), dp(6), dp(10), dp(6));
+
+        GradientDrawable normal = roundRect(bg, dp(10), stroke, dp(1));
+        GradientDrawable pressed = roundRect(0xFF202B36, dp(10), 0xFF32AFDC, dp(1));
+        StateListDrawable sld = new StateListDrawable();
+        sld.addState(new int[]{android.R.attr.state_pressed}, pressed);
+        sld.addState(new int[]{}, normal);
+        card.setBackground(sld);
+        card.setClickable(true);
+        card.setFocusable(true);
+        card.setOnClickListener(v -> {
+            TouchBeep.play(this);
+            if (!it.granted && it.actionLabel != null && !it.actionLabel.isEmpty()) {
+                PermissionDiag.openFix(this, it, REQ_PERMS,
+                        this::requestDialerRole, this::requestHomeRole);
+            } else {
+                Toast.makeText(this, it.label + " (" + it.techName + ") · " + it.statusText,
+                        Toast.LENGTH_SHORT).show();
+            }
+        });
+
+        TextView badge = new TextView(this);
+        badge.setText(iconTxt);
+        badge.setTextColor(iconFg);
+        badge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+        badge.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        badge.setGravity(Gravity.CENTER);
+        badge.setBackground(roundRect(iconBg, dp(14), Color.TRANSPARENT, 0));
+        LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(dp(28), dp(28));
+        bLp.rightMargin = dp(10);
+        card.addView(badge, bLp);
+
+        LinearLayout tx = new LinearLayout(this);
+        tx.setOrientation(LinearLayout.VERTICAL);
+        TextView name = new TextView(this);
+        name.setText(it.label);
+        name.setTextColor(it.granted || !it.required
+                ? getColor(R.color.text_primary) : 0xFFFFDCDC);
+        name.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+        name.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        name.setSingleLine(true);
+        name.setEllipsize(TextUtils.TruncateAt.END);
+        tx.addView(name, matchWrap());
+
+        TextView desc = new TextView(this);
+        desc.setText(it.desc);
+        desc.setTextColor(getColor(R.color.text_muted));
+        desc.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
+        desc.setSingleLine(true);
+        desc.setEllipsize(TextUtils.TruncateAt.END);
+        LinearLayout.LayoutParams dLp = matchWrap();
+        dLp.topMargin = dp(1);
+        tx.addView(desc, dLp);
+        card.addView(tx, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        if (!it.granted && it.actionLabel != null && !it.actionLabel.isEmpty()) {
+            Button actBtn = makeFlatBtn(it.actionLabel,
+                    it.required ? 0xFF3A1D22 : getColor(R.color.bg_button),
+                    it.required ? 0xFFFF9A9A : getColor(R.color.accent),
+                    11.5f);
+            actBtn.setPadding(dp(8), 0, dp(8), 0);
+            actBtn.setBackground(roundRect(
+                    it.required ? 0xFF3A1D22 : getColor(R.color.accent_soft),
+                    dp(7),
+                    it.required ? 0xFFCF5858 : getColor(R.color.accent),
+                    dp(1)));
+            actBtn.setOnClickListener(v -> {
+                TouchBeep.play(this);
+                PermissionDiag.openFix(this, it, REQ_PERMS,
+                        this::requestDialerRole, this::requestHomeRole);
+            });
+            LinearLayout.LayoutParams abLp = new LinearLayout.LayoutParams(dp(64), dp(32));
+            abLp.leftMargin = dp(8);
+            card.addView(actBtn, abLp);
+        } else {
+            TextView pill = new TextView(this);
+            pill.setText(it.statusText);
+            pill.setTextColor(it.granted ? 0xFF5ADCA5 : 0xFFA4B0BC);
+            pill.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
+            pill.setGravity(Gravity.CENTER);
+            pill.setBackground(roundRect(it.granted ? 0xFF102A20 : 0xFF1D242C, dp(6), Color.TRANSPARENT, 0));
+            pill.setPadding(dp(10), dp(4), dp(10), dp(4));
+            LinearLayout.LayoutParams pLp = wrap();
+            pLp.leftMargin = dp(8);
+            card.addView(pill, pLp);
+        }
+
         return card;
     }
 
     private void selectSettingsTab(int idx) {
         mSetTab = idx;
-        String[] titles = {"기기 연결", "내비게이션", "디스플레이", "사운드", "자동 연결", "블루투스 정보", "시스템 · 진단"};
+        String[] titles = {"기기 연결", "내비게이션", "디스플레이", "사운드", "자동 연결", "블루투스 정보", "시스템 · 진단", "권한 진단"};
         if (mSetHeaderTitle != null) mSetHeaderTitle.setText(titles[idx]);
         for (int i = 0; i < mSetPanes.length; i++) {
             boolean on = (i == idx);
@@ -4057,6 +4586,7 @@ public class MainActivity extends Activity implements MediaBridge.Listener, Call
                     HeadunitPrefs.setDriverName(this, name);
                     if (mMediaBridge != null) mMediaBridge.refreshLocalSessions();
         if (mHomeDriverView != null) mHomeDriverView.setText(HeadunitPrefs.getDriverName(this));
+        refreshQuickDestButtons();
                     refreshMapSettingsLabels();
                 })
                 .setNegativeButton("취소", null)
@@ -4224,6 +4754,9 @@ public class MainActivity extends Activity implements MediaBridge.Listener, Call
         refreshMapSettingsLabels();
         updateAutoConnUi();
         refreshUpdateUi();
+        if (mSetTab == SET_TAB_DIAG || mSetTab == SET_TAB_PERMS) {
+            refreshPermissionDiag(false);
+        }
         if (mSetTab == SET_TAB_SOUND || mSetTab == SET_TAB_DIAG) {
             mBg.execute(() -> {
                 DeviceStatusProbe.LiveBtInfo info = DeviceStatusProbe.queryLiveBtInfo();
@@ -5584,6 +6117,224 @@ public class MainActivity extends Activity implements MediaBridge.Listener, Call
         } else {
             HeadunitPrefs.launchMapFullscreen(this);
         }
+    }
+
+    private void refreshQuickDestButtons() {
+        if (mHomeNavHomeBtn != null) {
+            CcncSearchStore.PlaceItem h = CcncSearchStore.getHome(this);
+            mHomeNavHomeBtn.setAlpha(h != null ? 1.0f : 0.80f);
+        }
+        if (mHomeNavOfficeBtn != null) {
+            CcncSearchStore.PlaceItem o = CcncSearchStore.getOffice(this);
+            mHomeNavOfficeBtn.setAlpha(o != null ? 1.0f : 0.80f);
+        }
+    }
+
+    private void handleQuickDestTap(boolean isHome) {
+        CcncSearchStore.PlaceItem dest = isHome
+                ? CcncSearchStore.getHome(this)
+                : CcncSearchStore.getOffice(this);
+        if (dest == null) {
+            showQuickDestDialog(isHome);
+            return;
+        }
+        launchQuickDest(isHome, dest);
+    }
+
+    private void launchQuickDest(boolean isHome, CcncSearchStore.PlaceItem dest) {
+        String label = isHome ? "우리집" : "사무실";
+        String uri;
+        if (dest.hasCoords()) {
+            uri = "nmap://navigation?dlat=" + String.format(Locale.US, "%.6f", dest.lat)
+                    + "&dlng=" + String.format(Locale.US, "%.6f", dest.lng)
+                    + "&dname=" + Uri.encode(dest.name)
+                    + "&appname=" + getPackageName();
+        } else {
+            String q = !dest.address.isEmpty() ? dest.address : dest.name;
+            uri = "nmap://search?query=" + Uri.encode(q)
+                    + "&appname=" + getPackageName();
+        }
+        Toast.makeText(this, label + " 경로 탐색: " + dest.name, Toast.LENGTH_SHORT).show();
+        ExternalAppActivity.launchDestination(this, uri, false);
+    }
+
+    private void showQuickDestDialog(boolean isHome) {
+        final String label = isHome ? "우리집" : "사무실";
+        final CcncSearchStore.PlaceItem current = isHome
+                ? CcncSearchStore.getHome(this)
+                : CcncSearchStore.getOffice(this);
+
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setBackground(roundRect(0xFF1E252F, dp(14), 0x33FFFFFF, dp(1)));
+        box.setPadding(dp(20), dp(16), dp(20), dp(14));
+
+        LinearLayout hdr = new LinearLayout(this);
+        hdr.setOrientation(LinearLayout.HORIZONTAL);
+        hdr.setGravity(Gravity.CENTER_VERTICAL);
+        ImageView icon = new ImageView(this);
+        icon.setImageResource(isHome ? R.drawable.ic_ccnc_nav_home : R.drawable.ic_ccnc_nav_office);
+        icon.setColorFilter(0xFF40B4DA);
+        LinearLayout.LayoutParams icLp = new LinearLayout.LayoutParams(dp(22), dp(22));
+        icLp.rightMargin = dp(8);
+        hdr.addView(icon, icLp);
+        TextView title = new TextView(this);
+        title.setText(label + " 바로 안내 설정");
+        title.setTextColor(0xFFF1F5F8);
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f);
+        title.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        hdr.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        box.addView(hdr, matchWrap());
+
+        TextView curTv = new TextView(this);
+        if (current != null) {
+            String sub = current.address.isEmpty() ? current.name : (current.name + " · " + current.address);
+            curTv.setText("현재 등록: " + sub);
+            curTv.setTextColor(0xFF7CE8B9);
+        } else {
+            curTv.setText("주소·장소명을 입력하거나 아래 등록/최근 목적지에서 선택하세요.");
+            curTv.setTextColor(0xFF99A5B2);
+        }
+        curTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        curTv.setSingleLine(true);
+        curTv.setEllipsize(TextUtils.TruncateAt.END);
+        LinearLayout.LayoutParams cLp = matchWrap();
+        cLp.topMargin = dp(6);
+        box.addView(curTv, cLp);
+
+        EditText input = new EditText(this);
+        input.setHint(isHome ? "예: 서울 강남구 테헤란로 123" : "예: 현대모터스튜디오 고양");
+        input.setHintTextColor(0xFF636F7D);
+        input.setTextColor(0xFFF1F5F8);
+        input.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+        input.setSingleLine(true);
+        input.setPadding(dp(12), dp(8), dp(12), dp(8));
+        input.setBackground(roundRect(0xFF131920, dp(8), 0x26FFFFFF, dp(1)));
+        if (current != null) input.setText(current.address.isEmpty() ? current.name : current.address);
+        LinearLayout.LayoutParams inLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(40));
+        inLp.topMargin = dp(10);
+        box.addView(input, inLp);
+
+        // Quick-pick from saved places & recent destinations (keeps exact lat/lng!)
+        List<CcncSearchStore.PlaceItem> candidates = new ArrayList<>();
+        Set<String> seen = new HashSet<>();
+        for (CcncSearchStore.PlaceItem p : CcncSearchStore.getSaved(this)) {
+            if (seen.add(p.key())) candidates.add(p);
+        }
+        for (CcncSearchStore.PlaceItem p : CcncSearchStore.getRecents(this)) {
+            if (seen.add(p.key())) candidates.add(p);
+            if (candidates.size() >= 10) break;
+        }
+
+        final AlertDialog dlg = new AlertDialog.Builder(this)
+                .setView(box)
+                .create();
+
+        if (!candidates.isEmpty()) {
+            TextView pickHdr = new TextView(this);
+            pickHdr.setText("등록 지점 · 최근 목적지에서 선택");
+            pickHdr.setTextColor(0xFF99A5B2);
+            pickHdr.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
+            LinearLayout.LayoutParams phLp = matchWrap();
+            phLp.topMargin = dp(10);
+            phLp.bottomMargin = dp(4);
+            box.addView(pickHdr, phLp);
+
+            ScrollView sv = new ScrollView(this);
+            LinearLayout list = new LinearLayout(this);
+            list.setOrientation(LinearLayout.VERTICAL);
+            for (final CcncSearchStore.PlaceItem item : candidates) {
+                LinearLayout row = new LinearLayout(this);
+                row.setOrientation(LinearLayout.VERTICAL);
+                row.setPadding(dp(10), dp(7), dp(10), dp(7));
+                GradientDrawable rNorm = roundRect(0xFF141B23, dp(7), 0x1AFFFFFF, dp(1));
+                GradientDrawable rPress = roundRect(0xFF142B35, dp(7), 0xFF32AFDC, dp(1));
+                StateListDrawable rs = new StateListDrawable();
+                rs.addState(new int[]{android.R.attr.state_pressed}, rPress);
+                rs.addState(new int[]{}, rNorm);
+                row.setBackground(rs);
+                row.setOnClickListener(v -> {
+                    TouchBeep.play(this);
+                    if (isHome) CcncSearchStore.setHome(this, item);
+                    else CcncSearchStore.setOffice(this, item);
+                    refreshQuickDestButtons();
+                    Toast.makeText(this, label + " 저장됨: " + item.name, Toast.LENGTH_SHORT).show();
+                    dlg.dismiss();
+                });
+
+                TextView nm = new TextView(this);
+                nm.setText(item.name);
+                nm.setTextColor(0xFFF1F5F8);
+                nm.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+                nm.setSingleLine(true);
+                nm.setEllipsize(TextUtils.TruncateAt.END);
+                row.addView(nm, matchWrap());
+
+                if (!item.address.isEmpty()) {
+                    TextView ad = new TextView(this);
+                    ad.setText(item.address);
+                    ad.setTextColor(0xFF7B8794);
+                    ad.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
+                    ad.setSingleLine(true);
+                    ad.setEllipsize(TextUtils.TruncateAt.END);
+                    row.addView(ad, matchWrap());
+                }
+                LinearLayout.LayoutParams rlLp = matchWrap();
+                rlLp.bottomMargin = dp(4);
+                list.addView(row, rlLp);
+            }
+            sv.addView(list, matchWrap());
+            int maxListH = dp(126);
+            box.addView(sv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, maxListH));
+        }
+
+        LinearLayout btns = new LinearLayout(this);
+        btns.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams btLp = matchWrap();
+        btLp.topMargin = dp(12);
+
+        if (current != null) {
+            Button delBtn = makeFlatBtn("삭제", 0xFF3A1A1E, 0xFFFF8A8A, 12f);
+            delBtn.setOnClickListener(v -> {
+                TouchBeep.play(this);
+                if (isHome) CcncSearchStore.clearHome(this);
+                else CcncSearchStore.clearOffice(this);
+                refreshQuickDestButtons();
+                Toast.makeText(this, label + " 설정을 삭제했습니다.", Toast.LENGTH_SHORT).show();
+                dlg.dismiss();
+            });
+            LinearLayout.LayoutParams dlLp = new LinearLayout.LayoutParams(0, dp(36), 0.8f);
+            dlLp.rightMargin = dp(8);
+            btns.addView(delBtn, dlLp);
+        }
+
+        Button cancelBtn = makeFlatBtn("취소", getColor(R.color.bg_button), getColor(R.color.text_secondary), 12f);
+        cancelBtn.setOnClickListener(v -> dlg.dismiss());
+        LinearLayout.LayoutParams clLp = new LinearLayout.LayoutParams(0, dp(36), 1f);
+        clLp.rightMargin = dp(8);
+        btns.addView(cancelBtn, clLp);
+
+        Button saveBtn = makeFlatBtn("저장", getColor(R.color.accent_soft), getColor(R.color.accent), 12f);
+        saveBtn.setOnClickListener(v -> {
+            TouchBeep.play(this);
+            String q = input.getText().toString().trim();
+            if (q.isEmpty()) {
+                Toast.makeText(this, "주소 또는 장소명을 입력해 주세요.", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            CcncSearchStore.PlaceItem item = new CcncSearchStore.PlaceItem(
+                    "", label, q, label, "", 0.0, 0.0, System.currentTimeMillis());
+            if (isHome) CcncSearchStore.setHome(this, item);
+            else CcncSearchStore.setOffice(this, item);
+            refreshQuickDestButtons();
+            Toast.makeText(this, label + " 저장됨: " + q, Toast.LENGTH_SHORT).show();
+            dlg.dismiss();
+        });
+        btns.addView(saveBtn, new LinearLayout.LayoutParams(0, dp(36), 1f));
+        box.addView(btns, btLp);
+
+        dlg.show();
+        styleWideDialog(dlg, 560);
     }
 
     private void styleModeChip(Button b, boolean active) {

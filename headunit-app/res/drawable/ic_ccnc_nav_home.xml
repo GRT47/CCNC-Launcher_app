@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Solid filled house symbol matched to user reference -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M12,2.8 L2.0,11.5 L4.7,11.5 L4.7,21.0 L9.5,21.0 L9.5,14.4 L14.5,14.4 L14.5,21.0 L19.3,21.0 L19.3,11.5 L22.0,11.5 Z" />
+</vector>
